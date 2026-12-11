@@ -1,0 +1,2 @@
+Emoji data from Unicode and Unicode CLDR. Sources: https://unicode.org/Public/emoji/latest/emoji-test.txt ; https://raw.githubusercontent.com/unicode-org/cldr-json/main/cldr-json/cldr-annotations-full/annotations/es/annotations.json ; https://raw.githubusercontent.com/unicode-org/cldr-json/main/cldr-json/cldr-annotations-derived-full/annotationsDerived/es/annotations.json
+Copyright Unicode, Inc. Licensed under Unicode License V3: https://www.unicode.org/license.txt

@@ -1,0 +1,10 @@
+import { env } from 'cloudflare:workers';
+import { cinema } from '../../../lib/cinema';
+export const dynamic='force-dynamic';
+const allowed=(r:Request)=>['https://alannloezaa.github.io','https://alannloeza.github.io'].includes(r.headers.get('Origin')||'');
+export const GET=async(request:Request)=>{const response=await cinema(request,env);if(allowed(request)){response.headers.set('Access-Control-Allow-Origin',request.headers.get('Origin')!);response.headers.set('Access-Control-Expose-Headers','Content-Range, Content-Length, X-Media-Key, ETag');response.headers.set('Vary','Origin');}return response;};
+export const HEAD=GET;
+export const POST=GET;
+export const PUT=GET;
+export const DELETE=GET;
+export const OPTIONS=(r:Request)=>new Response(null,{status:204,headers:allowed(r)?{'Access-Control-Allow-Origin':r.headers.get('Origin')!,'Access-Control-Allow-Methods':'GET, HEAD, POST, PUT, DELETE, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type, Range','Access-Control-Max-Age':'86400'}:{}});

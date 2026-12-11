@@ -1,0 +1,3 @@
+export const FILE_PART_SIZE=8*1024*1024;
+const hex=(buffer:ArrayBuffer)=>[...new Uint8Array(buffer)].map(x=>x.toString(16).padStart(2,'0')).join('');
+export async function fileFingerprint(file:File,onProgress:(n:number)=>void,signal?:AbortSignal){const digests:string[]=[];for(let offset=0;offset<file.size;offset+=FILE_PART_SIZE){if(signal?.aborted)throw new Error('Preparación cancelada.');digests.push(hex(await crypto.subtle.digest('SHA-256',await file.slice(offset,Math.min(offset+FILE_PART_SIZE,file.size)).arrayBuffer())));onProgress(Math.round(Math.min(offset+FILE_PART_SIZE,file.size)/file.size*100));}return hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(`nc1:${file.size}:${digests.join(':')}`)));}
