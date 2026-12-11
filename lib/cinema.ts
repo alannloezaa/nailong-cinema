@@ -1,4 +1,5 @@
 const PART=8*1024*1024, LIMIT=9_000_000_000;
+export const pagesOrigins=new Set(['https://alannloezaa.github.io','https://alannloeza.github.io']);
 const json=(data:unknown,status=200,extra:Record<string,string>={})=>Response.json(data,{status,headers:{'Cache-Control':'no-store',...extra}});
 const random=()=>[...crypto.getRandomValues(new Uint8Array(24))].map(x=>x.toString(16).padStart(2,'0')).join('');
 const hash=async(s:string)=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))].map(x=>x.toString(16).padStart(2,'0')).join('');
@@ -8,7 +9,8 @@ export async function cinema(req:Request,env:{DB?:D1Database;BUCKET?:R2Bucket}){
  try{
   if(!env.DB||!env.BUCKET)return json({error:'El almacenamiento se está preparando. Intenta de nuevo en un momento.'},503);
   const db=env.DB.withSession('first-primary'),bucket=env.BUCKET,url=new URL(req.url),p=url.pathname.split('/').filter(Boolean).slice(1);
-  if(!['GET','HEAD'].includes(req.method)&&req.headers.get('Origin')&&req.headers.get('Origin')!==url.origin&&!['https://alannloezaa.github.io','https://alannloeza.github.io'].includes(req.headers.get('Origin')!))fail('Origen no permitido.',403);
+  const origin=req.headers.get('Origin');
+  if(!['GET','HEAD'].includes(req.method)&&origin&&origin!==url.origin&&!pagesOrigins.has(origin))fail('Origen no permitido.',403);
   const body=async()=>await req.json() as any;
   const partsFor=async(upload:string)=>(await db.prepare('SELECT part AS partNumber,etag,digest FROM upload_parts WHERE upload=? ORDER BY part').bind(upload).all()).results as any[];
   const setCookie=(id:string,key:string)=>({'Set-Cookie':`nc_${id}=${key}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000${url.protocol==='https:'?'; Secure':''}`});
