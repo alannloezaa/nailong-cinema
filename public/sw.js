@@ -11,8 +11,32 @@ async function localVideo(request){
  let start=0,end=file.size-1,status=200;const range=request.headers.get('Range');
  if(range){const m=/^bytes=(\d*)-(\d*)$/.exec(range);if(!m||(!m[1]&&!m[2]))return new Response(null,{status:416,headers:{'Content-Range':`bytes */${file.size}`}});if(!m[1])start=Math.max(0,file.size-Number(m[2]));else{start=Number(m[1]);if(m[2])end=Math.min(end,Number(m[2]));}if(start>end||start>=file.size)return new Response(null,{status:416,headers:{'Content-Range':`bytes */${file.size}`}});status=206;}
  const headers={'Content-Type':file.type,'Content-Length':String(end-start+1),'Accept-Ranges':'bytes','Cache-Control':'no-store'};if(status===206)headers['Content-Range']=`bytes ${start}-${end}/${file.size}`;
- if(request.method==='HEAD')return new Response(null,{status,headers});let cursor=start;
- const stream=new ReadableStream({async pull(controller){try{if(cursor>end){controller.close();return;}const part=Math.floor(cursor/file.partSize),record=await get('chunks',`${key}:${part}`);if(!record?.blob)throw new Error('Falta una parte guardada.');const from=cursor-part*file.partSize,length=Math.min(record.blob.size-from,end-cursor+1);controller.enqueue(new Uint8Array(await record.blob.slice(from,from+length).arrayBuffer()));cursor+=length;}catch(e){controller.error(e);}}});
+ if(request.method==='HEAD')return new Response(null,{status,headers});
+ const firstPart=Math.floor(start/file.partSize);
+ if(firstPart===Math.floor(end/file.partSize)){
+  const record=await get('chunks',`${key}:${firstPart}`);
+  if(!record?.blob)return new Response('Falta una parte guardada.',{status:404});
+  const from=start-firstPart*file.partSize;
+  return new Response(record.blob.slice(from,from+end-start+1),{status,headers});
+ }
+ let cursor=start,currentPart=-1,blob;
+ const stream=new ReadableStream({
+  async pull(controller){
+   try {
+    if(cursor>end){controller.close();return;}
+    const part=Math.floor(cursor/file.partSize);
+    if(part!==currentPart){
+     blob=(await get('chunks',`${key}:${part}`))?.blob;
+     currentPart=part;
+    }
+    const from=cursor-part*file.partSize;
+    const length=Math.min((blob?.size??0)-from,end-cursor+1,512*1024);
+    if(length<=0)throw new Error('Falta una parte guardada.');
+    controller.enqueue(new Uint8Array(await blob.slice(from,from+length).arrayBuffer()));
+    cursor+=length;
+   }catch(error){controller.error(error);}
+  },
+ });
  return new Response(stream,{status,headers});
 }
 self.addEventListener('fetch',event=>{const u=new URL(event.request.url);if(u.origin===self.location.origin&&u.pathname.endsWith('/offline-media'))event.respondWith(localVideo(event.request));});

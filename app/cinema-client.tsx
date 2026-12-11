@@ -1,22 +1,31 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
-import {Film,Link2,Download,HardDrive,Maximize2,Minimize2,MessageCircle,Settings2,Upload,Play,X,WifiOff,Trash2,Smile,Pencil,SignalHigh,SignalMedium,SignalLow} from 'lucide-react';
+import {Film,Link2,Download,HardDrive,Maximize2,Minimize2,MessageCircle,Settings2,Upload,Play,Pause,X,WifiOff,Trash2,Smile,Pencil,Send,RotateCcw,RotateCw,Volume2,VolumeX} from 'lucide-react';
 import {enableOffline,getSaved,storeFilm,removeSaved,type SavedFilm} from './offline';
 import {fileFingerprint} from './file-fingerprint';
 import EmojiPicker from './emoji-picker';
+import {createPlaybackSync,playbackTarget,type PlaybackSample} from './playback-sync';
 let roomKey='';
 const base=()=>typeof location!=='undefined'&&location.pathname.startsWith('/nailong-cinema/')?'/nailong-cinema/':'/';
 const asset=(name:string)=>`${base()}${name}`;
 const apiOrigin=()=>typeof window!=='undefined'?String((window as any).NAILONG_API||''):'';
+function formatTime(seconds:number){
+ const elapsed=Math.max(0,Math.floor(seconds));
+ const fields=[Math.floor(elapsed/60)%60,elapsed%60];
+ if(elapsed>=3600)fields.unshift(Math.floor(elapsed/3600));
+ return fields.map((value,index)=>index?String(value).padStart(2,'0'):String(value)).join(':');
+}
 async function api(path:string,method='GET',body?:unknown,signal?:AbortSignal){
  const controller=new AbortController(),abort=()=>controller.abort();if(signal?.aborted)controller.abort();signal?.addEventListener('abort',abort,{once:true});const timeout=setTimeout(abort,method==='PUT'?180000:12000);
  try{const r=await fetch(`${apiOrigin()}/api/${path}`,{method,credentials:apiOrigin()?'omit':'same-origin',signal:controller.signal,headers:{...(roomKey?{Authorization:`Bearer ${roomKey}`} :{}),...(body&&!(body instanceof Blob)?{'Content-Type':'application/json'}:{})},body:body instanceof Blob?body:body?JSON.stringify(body):undefined});let data:any;try{data=await r.json();}catch{throw new Error('La sala no respondió. Vuelve a intentar.');}if(!r.ok)throw new Error(data.error||'No se pudo conectar.');return data;}finally{clearTimeout(timeout);signal?.removeEventListener('abort',abort);}
 }
 export default function Cinema(){
- const [emojiOpen,setEmojiOpen]=useState(false),[latency,setLatency]=useState(0),[hashProgress,setHashProgress]=useState<number|null>(null),[titleDraft,setTitleDraft]=useState(''),[profileDraft,setProfileDraft]=useState(''),[needsProfile,setNeedsProfile]=useState(false),[preferencesLoaded,setPreferencesLoaded]=useState(false),[controlsVisible,setControlsVisible]=useState(true);
+ const [emojiOpen,setEmojiOpen]=useState(false),[hashProgress,setHashProgress]=useState<number|null>(null),[titleDraft,setTitleDraft]=useState(''),[profileDraft,setProfileDraft]=useState(''),[needsProfile,setNeedsProfile]=useState(false),[preferencesLoaded,setPreferencesLoaded]=useState(false),[controlsVisible,setControlsVisible]=useState(true);
  const renameModal=useRef<HTMLDialogElement>(null),profileModal=useRef<HTMLDialogElement>(null),controlsQueue=useRef<Promise<unknown>>(Promise.resolve()),controlsPending=useRef(0),controllerId=useRef(''),controlSeq=useRef(0),uiTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
- const [id,setId]=useState(''),[invite,setInvite]=useState(''),[name,setName]=useState(''),[data,setData]=useState<any>(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[uploadProgress,setUploadProgress]=useState<number|null>(null),[downloadProgress,setDownloadProgress]=useState<number|null>(null),[connected,setConnected]=useState(false),[blocked,setBlocked]=useState(false),[last,setLast]=useState(''),[saved,setSaved]=useState<SavedFilm>(),[workerReady,setWorkerReady]=useState(false),[theater,setTheater]=useState(false),[showChat,setShowChat]=useState(true),[theme,setTheme]=useState('cafe'),[reactions,setReactions]=useState(true),[floating,setFloating]=useState<any[]>([]),[playing,setPlaying]=useState(false);
- const video=useRef<HTMLVideoElement>(null),stage=useRef<HTMLDivElement>(null),chat=useRef<HTMLDivElement>(null),settings=useRef<HTMLDialogElement>(null),latest=useRef<any>(null),offset=useRef(0),skip=useRef({play:0,pause:0,seek:0}),localUntil=useRef(0),stopUpload=useRef(false),downloadAbort=useRef<AbortController|null>(null),seenReactions=useRef(new Set<number>()),initializedReactions=useRef(false),reactionTimers=useRef<ReturnType<typeof setTimeout>[]>([]),reactionsOn=useRef(true);
+ const [id,setId]=useState(''),[invite,setInvite]=useState(''),[name,setName]=useState(''),[data,setData]=useState<any>(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[uploadProgress,setUploadProgress]=useState<number|null>(null),[downloadProgress,setDownloadProgress]=useState<number|null>(null),[connected,setConnected]=useState(false),[blocked,setBlocked]=useState(false),[last,setLast]=useState(''),[saved,setSaved]=useState<SavedFilm>(),[workerReady,setWorkerReady]=useState(false),[theater,setTheater]=useState(false),[showChat,setShowChat]=useState(false),[theme,setTheme]=useState('cafe'),[reactions,setReactions]=useState(true),[floating,setFloating]=useState<any[]>([]),[playing,setPlaying]=useState(false);
+ const [position,setPosition]=useState(0),[duration,setDuration]=useState(0),[muted,setMuted]=useState(false),[scrub,setScrub]=useState<number|null>(null),[waiting,setWaiting]=useState(false);
+ const video=useRef<HTMLVideoElement>(null),stage=useRef<HTMLDivElement>(null),chat=useRef<HTMLDivElement>(null),settings=useRef<HTMLDialogElement>(null),latest=useRef<any>(null),stopUpload=useRef(false),downloadAbort=useRef<AbortController|null>(null),seenReactions=useRef(new Set<number>()),initializedReactions=useRef(false),reactionTimers=useRef<ReturnType<typeof setTimeout>[]>([]),reactionsOn=useRef(true);
+ const sample=useRef<PlaybackSample|null>(null),sync=useRef(createPlaybackSync()),autoplay=useRef(''),gesture=useRef(false),scrubbing=useRef(false),controlsSettledAt=useRef(0),panelTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined),chatPanel=useRef<HTMLElement>(null),pendingDraft=useRef(''),lastRead=useRef(0),stickToBottom=useRef(true);
  const room=data?.room,localReady=!!(saved?.complete&&saved.key===room?.media_key&&(!room?.fingerprint||saved.fingerprint===room.fingerprint)&&workerReady),working=hashProgress!==null||uploadProgress!==null||downloadProgress!==null;
  function remember(roomId:string,key:string){const link=`${location.origin}${base()}?s=${roomId}#${key}`;localStorage.setItem(`nc-link-${roomId}`,link);localStorage.setItem('nc-last',link);setInvite(link);setLast(link);}
  useEffect(()=>{
@@ -33,30 +42,152 @@ export default function Cinema(){
  useEffect(()=>{
   if(!id)return;let device=localStorage.getItem('nc-device');if(!device){device=crypto.randomUUID();localStorage.setItem('nc-device',device);}const pulse=()=>api(`${id}/ready`,'POST',{device,name:name||'Acompañante',saved:localReady?room?.media_key:null}).catch(()=>{});pulse();const timer=setInterval(pulse,15000);return()=>clearInterval(timer);
  },[id,name,localReady,room?.media_key]);
- function floatReaction(m:any){if(m.kind!=='reaction'||seenReactions.current.has(m.id))return;seenReactions.current.add(m.id);if(!reactionsOn.current)return;setFloating(items=>[...items.slice(-11),{...m,x:12+Math.random()*68,tilt:-12+Math.random()*24}]);reactionTimers.current.push(setTimeout(()=>setFloating(items=>items.filter(item=>item.id!==m.id)),3000));}
- function synchronize(snapshot=latest.current){
-  const v=video.current,r=snapshot?.room;if(!v||!r?.media_key||v.readyState<1||v.seeking||controlsPending.current>0||performance.now()<localUntil.current)return;
-  let wanted=r.position+(r.playing?Math.max(0,(Date.now()+offset.current-r.updated)/1000):0);if(Number.isFinite(v.duration))wanted=Math.min(wanted,Math.max(0,v.duration-.05));
-  const drift=wanted-v.currentTime;if(Math.abs(drift)>.7){skip.current.seek++;v.currentTime=wanted;}
-  v.playbackRate=r.playing&&Math.abs(drift)>.15?(drift>0?1.04:.96):1;
-  if(r.playing&&v.paused&&!v.ended){skip.current.play++;v.play().then(()=>setBlocked(false)).catch(()=>{skip.current.play=Math.max(0,skip.current.play-1);setBlocked(true);});}
-  if(!r.playing&&!v.paused){skip.current.pause++;v.pause();}
+ function floatReaction(m:any){
+  if(m.kind!=='reaction'||seenReactions.current.has(m.id))return;
+  seenReactions.current.add(m.id);
+  if(!reactionsOn.current)return;
+  setFloating(items=>[...items.slice(-3),{...m,x:18+Math.random()*60,tilt:-8+Math.random()*16}]);
+  const timer=setTimeout(()=>{
+   reactionTimers.current=reactionTimers.current.filter(active=>active!==timer);
+   setFloating(items=>items.filter(item=>item.id!==m.id));
+  },2400);
+  reactionTimers.current.push(timer);
+ }
+ function synchronize(recovering=false){
+  const v=video.current,current=sample.current;
+  if(!v||!current||v.dataset.mediaKey!==current.room.media_key||!v.readyState||v.seeking||
+    controlsPending.current||scrubbing.current||gesture.current||document.hidden)return;
+  const target=sync.current.position(current,v,performance.now(),recovering);
+  if(target!==undefined)v.currentTime=target;
+  if(!current.room.playing){v.pause();setBlocked(false);autoplay.current='';return;}
+  const attempt=`${current.room.media_key}:${current.room.version}`;
+  if(v.paused&&!v.ended&&autoplay.current!==attempt){
+   autoplay.current=attempt;
+   v.play().then(()=>{
+    if(autoplay.current===attempt)autoplay.current='';
+    setBlocked(false);
+   }).catch(e=>{
+    if(e.name==='NotAllowedError'&&video.current===v&&sample.current?.room.playing)setBlocked(true);
+    else if(autoplay.current===attempt)autoplay.current='';
+   });
+  }
  }
  useEffect(()=>{
   if(!id)return;let active=true,timer:ReturnType<typeof setTimeout>;const controller=new AbortController();
-  async function poll(){try{const t=Date.now(),next=await api(id,'GET',undefined,controller.signal);if(!active)return;offset.current=next.now-(t+Date.now())/2;if(!latest.current||next.room.version>=latest.current.room.version){latest.current=next;setData(next);synchronize(next);}if(initializedReactions.current)next.messages.filter((m:any)=>m.created>next.now-10000).forEach(floatReaction);else{next.messages.forEach((m:any)=>seenReactions.current.add(m.id));initializedReactions.current=true;}setConnected(true);setLatency(previous=>previous?Math.round(previous*.6+(Date.now()-t)*.4):Date.now()-t);}catch(e:any){if(active){setConnected(false);if(!latest.current)setError(e.message);}}finally{if(active)timer=setTimeout(poll,document.hidden?2500:850);}}
-  poll();return()=>{active=false;clearTimeout(timer);controller.abort();};
+  let polling=false;
+  async function poll(){
+   if(polling)return;
+   polling=true;
+   try{
+    const requestedAt=performance.now(),next=await api(id,'GET',undefined,controller.signal);
+    if(!active)return;
+    const receivedAt=performance.now();
+    if(!latest.current||next.room.version>=latest.current.room.version){
+     const previous=latest.current;
+     latest.current=next;
+     if(!previous||['room','messages','pending','people'].some(key=>JSON.stringify(previous[key])!==JSON.stringify(next[key])))setData(next);
+     if(requestedAt>=controlsSettledAt.current&&!controlsPending.current){
+      sample.current={room:next.room,now:next.now,receivedAt,roundTrip:receivedAt-requestedAt};
+      synchronize();
+     }
+    }
+    if(initializedReactions.current)next.messages.filter((m:any)=>m.created>next.now-10000).forEach(floatReaction);
+    else{next.messages.forEach((m:any)=>seenReactions.current.add(m.id));initializedReactions.current=true;lastRead.current=next.messages.at(-1)?.id??0;}
+    setConnected(true);
+   }catch(e:any){if(active){setConnected(false);if(!latest.current)setError(e.message);}}
+   finally{polling=false;if(active)timer=setTimeout(poll,document.hidden?3000:900);}
+  }
+  const visible=()=>{if(!document.hidden){clearTimeout(timer);void poll();}};
+  poll();document.addEventListener('visibilitychange',visible);
+  return()=>{active=false;clearTimeout(timer);controller.abort();document.removeEventListener('visibilitychange',visible);};
  },[id]);
- useEffect(()=>{chat.current?.scrollTo({top:chat.current.scrollHeight,behavior:'instant'});},[data?.messages?.at(-1)?.id]);
+ useEffect(()=>{
+  if(!showChat)return;
+  lastRead.current=data?.messages?.at(-1)?.id??lastRead.current;
+  if(stickToBottom.current&&chat.current)chat.current.scrollTop=chat.current.scrollHeight;
+ },[showChat,data?.messages?.at(-1)?.id]);
  useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(''),5000);return()=>clearTimeout(timer);},[notice]);
- useEffect(()=>{const changed=()=>{if(!document.fullscreenElement)setTheater(false);};document.addEventListener('fullscreenchange',changed);return()=>document.removeEventListener('fullscreenchange',changed);},[]);
- useEffect(()=>{if(!theater)return;const prior=document.body.style.overflow;document.body.style.overflow='hidden';const esc=(e:KeyboardEvent)=>{if(e.key==='Escape'){setTheater(false);if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});}};document.addEventListener('keydown',esc);return()=>{document.body.style.overflow=prior;document.removeEventListener('keydown',esc);};},[theater]);
- async function cinemaMode(){if(theater){setTheater(false);if(document.fullscreenElement)await document.exitFullscreen().catch(()=>{});return;}setTheater(true);try{await stage.current?.requestFullscreen?.();}catch{/* CSS theater mode remains available on iOS. */}}
+ useEffect(()=>{
+  const changed=()=>{if(!document.fullscreenElement)setTheater(false);};
+  document.addEventListener('fullscreenchange',changed);
+  return()=>document.removeEventListener('fullscreenchange',changed);
+ },[]);
+ useEffect(()=>{
+  if(!theater||!stage.current)return;
+  const element=stage.current, viewport=window.visualViewport;
+  const prior=document.body.style.overflow;
+  document.body.style.overflow='hidden';
+  const resize=()=>{
+   if(!viewport||document.fullscreenElement||viewport.scale!==1){
+    element.style.removeProperty('--theater-height');
+    element.style.removeProperty('--theater-top');
+    return;
+   }
+   element.style.setProperty('--theater-height',`${viewport.height}px`);
+   element.style.setProperty('--theater-top',`${viewport.offsetTop}px`);
+  };
+  resize();
+  viewport?.addEventListener('resize',resize);
+  viewport?.addEventListener('scroll',resize);
+  return()=>{
+   document.body.style.overflow=prior;
+   viewport?.removeEventListener('resize',resize);
+   viewport?.removeEventListener('scroll',resize);
+   element.style.removeProperty('--theater-height');
+   element.style.removeProperty('--theater-top');
+  };
+ },[theater]);
+ async function cinemaMode(){
+  if(theater){
+   setTheater(false);
+   if(document.fullscreenElement===stage.current)await document.exitFullscreen().catch(()=>{});
+   return;
+  }
+  setTheater(true);
+  try{await stage.current?.requestFullscreen?.();}catch{/* The in-page theater fits the viewport on browsers without element fullscreen. */}
+ }
  async function create(){if(!name.trim())return;saveName(name.trim());setBusy(true);setError('');try{const next=await api('create','POST',{title:'Nuestra sala'});roomKey=next.key;remember(next.id,next.key);history.replaceState({},'',`${base()}?s=${next.id}`);setId(next.id);}catch(e:any){setError(e.message);}finally{setBusy(false);}}
  function saveName(value:string){setName(value);localStorage.setItem('nc-name',value);}
- async function control(nextPlaying:boolean){const v=video.current;if(!v||!id)return;controllerId.current||=crypto.randomUUID();const payload={playing:nextPlaying,position:v.currentTime,media_key:v.dataset.mediaKey,controller:controllerId.current,seq:++controlSeq.current};localUntil.current=performance.now()+1500;controlsPending.current++;controlsQueue.current=controlsQueue.current.catch(()=>{}).then(async()=>{try{await api(`${id}/control`,'POST',payload);}catch(e:any){setError(e.message);}finally{controlsPending.current--;localUntil.current=performance.now()+250;}});await controlsQueue.current;}
- function native(kind:'play'|'pause'|'seek'){if(video.current)setPlaying(!video.current.paused);if(skip.current[kind]>0){skip.current[kind]--;return;}if(video.current)control(!video.current.paused);}
- async function send(text=message,kind='text'){if(!text.trim())return;if(!name.trim()){setNeedsProfile(true);return;}try{const m=await api(`${id}/chat`,'POST',{name,body:text,kind});floatReaction(m);if(kind==='text'&&text===message)setMessage('');setError('');}catch(e:any){setError(e.message);}}
+ function control(v:HTMLVideoElement,nextPlaying:boolean){
+  if(!id)return;
+  controllerId.current||=crypto.randomUUID();
+  const payload={playing:nextPlaying,position:v.currentTime,media_key:v.dataset.mediaKey,controller:controllerId.current,seq:++controlSeq.current};
+  controlsPending.current++;
+  controlsQueue.current=controlsQueue.current.then(async()=>{
+   try{await api(`${id}/control`,'POST',payload);}
+   catch(e:any){setError(e.message);}
+   finally{controlsSettledAt.current=performance.now();controlsPending.current--;}
+  });
+ }
+ function playFromTap(){
+  const v=video.current;
+  if(!v)return;
+  if(!v.paused){v.pause();control(v,false);return;}
+  if(gesture.current)return;
+  const resumeRoom=blocked&&!v.ended;
+  const current=sample.current;
+  if(v.ended)v.currentTime=0;
+  else if(resumeRoom&&current?.room.playing&&current.room.media_key===v.dataset.mediaKey){
+   const target=playbackTarget(current,performance.now()-current.receivedAt,v.duration);
+   if(target<v.duration&&Math.abs(target-v.currentTime)>.9)v.currentTime=target;
+  }
+  gesture.current=true;
+  v.play().then(()=>{
+   setBlocked(false);
+   if(!resumeRoom||!current?.room.playing)control(v,true);
+  }).catch(error=>{
+   if(error.name!=='AbortError')setError('No se pudo reproducir este archivo en este navegador.');
+  }).finally(()=>{gesture.current=false;});
+ }
+ function seekFromControl(value:number){
+  const v=video.current;
+  if(!v||!Number.isFinite(v.duration))return;
+  const resume=!v.paused||Boolean(sample.current?.room.playing&&blocked);
+  v.currentTime=Math.max(0,Math.min(value,v.duration));
+  setPosition(v.currentTime);
+  control(v,resume&&v.currentTime<v.duration);
+ }
+ async function send(text=message,kind='text'){if(!text.trim())return;if(!name.trim()){setNeedsProfile(true);return;}try{const m=await api(`${id}/chat`,'POST',{name,body:text,kind});floatReaction(m);if(kind==='text'&&text===pendingDraft.current){pendingDraft.current='';setMessage('');}setError('');}catch(e:any){setError(e.message);}}
  async function saveLocal(file?:File,spec=room){
   if(!spec?.media_key||!workerReady)return;setError('');const controller=new AbortController();downloadAbort.current=controller;setDownloadProgress(0);
   try{const result=await storeFilm({key:spec.media_key,room:id,name:spec.name,size:spec.size,type:spec.type,fingerprint:spec.fingerprint},file||(async(start,end,signal)=>{const r=await fetch(`${apiOrigin()}/api/${id}/media?key=${encodeURIComponent(spec.media_key)}`,{credentials:apiOrigin()?'omit':'same-origin',signal,headers:{Range:`bytes=${start}-${end}`,Authorization:`Bearer ${roomKey}`}});if(r.status===409)throw new Error('La película de la sala cambió. Descarga la nueva.');if(r.status!==206||r.headers.get('Content-Range')!==`bytes ${start}-${end}/${spec.size}`||r.headers.get('X-Media-Key')!==spec.media_key||r.headers.get('ETag')!==`"${spec.media_key}"`)throw new Error('No se pudo verificar esta descarga. Puedes reanudarla.');return r.blob();}),setDownloadProgress,controller.signal);setSaved(result);}
@@ -76,28 +207,141 @@ export default function Cinema(){
  async function remove(){if(!confirm('¿Borrar la película de la sala y liberar el espacio en la nube? Las copias descargadas permanecen en sus dispositivos.'))return;try{await api(`${id}/media`,'DELETE');setNotice('Película eliminada de la sala.');}catch(e:any){setError(e.message);}}
  async function discard(){if(!data?.pending||!confirm('¿Cancelar la subida pendiente?'))return;try{await api(`${id}/upload/${data.pending.id}`,'DELETE');setNotice('Subida cancelada.');}catch(e:any){setError(e.message);}}
  async function renameRoom(){const title=titleDraft.trim();if(!title)return;try{const result=await api(`${id}/title`,'POST',{title});if(latest.current)latest.current={...latest.current,room:{...latest.current.room,title:result.title}};setData((current:any)=>current?{...current,room:{...current.room,title:result.title}}:current);renameModal.current?.close();}catch(e:any){setError(e.message);}}
- function revealTools(){setControlsVisible(true);if(uiTimer.current)clearTimeout(uiTimer.current);if(playing&&!emojiOpen)uiTimer.current=setTimeout(()=>setControlsVisible(false),3000);}
- useEffect(()=>{revealTools();return()=>{if(uiTimer.current)clearTimeout(uiTimer.current);};},[playing,emojiOpen]);
- const movieName=room?.name?.replace(/\.[^.]+$/,'')||'',QualityIcon=!connected?WifiOff:latency>800?SignalLow:latency>250?SignalMedium:SignalHigh,quality=!connected?'Sin conexión':latency>800?'Lenta':latency>250?'Media':'Buena';
+ function revealTools(){
+  setControlsVisible(true);
+  clearTimeout(uiTimer.current);
+  if(playing&&!showChat&&!emojiOpen&&!scrubbing.current)uiTimer.current=setTimeout(()=>setControlsVisible(false),3200);
+ }
+ function closeChat(restoreFocus=false){
+  if(chatPanel.current?.contains(document.activeElement))(document.activeElement as HTMLElement).blur();
+  setShowChat(false);
+  if(restoreFocus)stage.current?.querySelector<HTMLElement>('[data-chat-trigger]')?.focus();
+ }
+ function keepPanelOpen(){
+  clearTimeout(panelTimer.current);
+  panelTimer.current=setTimeout(()=>{
+   closeChat();
+   setEmojiOpen(false);
+  },emojiOpen?9000:15000);
+ }
+ useEffect(()=>{
+  if(showChat||emojiOpen)keepPanelOpen();
+  return()=>clearTimeout(panelTimer.current);
+ },[showChat,emojiOpen]);
+ useEffect(()=>{
+  revealTools();
+  return()=>clearTimeout(uiTimer.current);
+ },[playing,showChat,emojiOpen]);
+ useEffect(()=>{
+  setPosition(0);setDuration(0);setPlaying(false);setBlocked(false);setWaiting(false);setScrub(null);
+  scrubbing.current=false;autoplay.current='';
+ },[room?.media_key,localReady]);
+ function playerKey(event:React.KeyboardEvent){
+  if(event.key==='Escape'){
+   if(emojiOpen){setEmojiOpen(false);event.preventDefault();}
+   else if(showChat){closeChat(true);event.preventDefault();}
+   else if(theater&&!document.fullscreenElement){void cinemaMode();event.preventDefault();}
+   return;
+  }
+  if(!localReady||(event.target as HTMLElement).closest('input,select,button,textarea'))return;
+  const v=video.current;
+  if(!v)return;
+  if(event.key===' '){event.preventDefault();playFromTap();}
+  if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();seekFromControl(v.currentTime+(event.key==='ArrowLeft'?-10:10));}
+  if(event.key.toLowerCase()==='f')void cinemaMode();
+ }
+ const movieName=room?.name?.replace(/\.[^.]+$/,'')||'';
+ const hasUnread=!showChat&&Boolean(data?.messages?.some((m:any)=>m.id>lastRead.current&&m.kind==='text'&&m.name!==name));
+ const readyCount=room?.media_key?data?.people?.filter((person:any)=>person.saved===room.media_key).length:0;
  const transfer=hashProgress??uploadProgress??downloadProgress,transferLabel=hashProgress!==null?'Preparando película':uploadProgress!==null?'Subiendo película':'Descargando película';
  return <main>
-  <header className="topbar"><a className="brand" href={base()}><img src={asset('nailong-logo.png')} alt=""/><span>Nailong <strong>Cinema</strong></span></a><div className="header-actions">{id&&<span className={`connection ${connected?'online':''}`} role="status" aria-label={`Conexión con la sala: ${quality}${connected?`, ${latency} milisegundos`:''}`} title={`Conexión con la sala: ${quality}${connected?` · ${latency} ms`:''}`}><QualityIcon size={17}/><span>{quality}</span></span>}<button className="icon-button" aria-label="Personalizar" title="Personalizar" onClick={()=>settings.current?.showModal()}><Settings2 size={19}/></button></div></header>
+  <header className="topbar"><a className="brand" href={base()}><img src={asset('nailong-logo.png')} alt=""/><span>Nailong <strong>Cinema</strong></span></a><div className="header-actions"><button className="icon-button" aria-label="Personalizar" title="Personalizar" onClick={()=>settings.current?.showModal()}><Settings2 size={19}/></button></div></header>
   {!id?<section className="welcome"><img className="welcome-art" src={asset('nailong-cinema.webp')} alt="Nailong con palomitas"/><div className="welcome-copy"><h1>Una peli juntos.</h1><p>Película sincronizada, chat y reacciones.</p><form onSubmit={e=>{e.preventDefault();create();}}><label>Tu nombre<input value={name} required maxLength={30} onChange={e=>saveName(e.target.value)} autoComplete="nickname"/></label><button className="primary" disabled={busy||!name.trim()} type="submit"><Film size={18}/>{busy?'Preparando…':'Crear sala'}</button></form>{last&&<a className="back" href={last}>Volver a mi sala</a>}</div></section>:<>
    <div className="room-heading"><div className="room-name"><h1>{room?.title||'Nuestra sala'}</h1><button className="icon-button" aria-label="Cambiar nombre de la sala" title="Cambiar nombre" onClick={()=>{setTitleDraft(room?.title||'Nuestra sala');renameModal.current?.showModal();}}><Pencil size={15}/></button></div><button className="soft" onClick={copyInvite}><Link2 size={16}/>Compartir link</button></div>
-   <div ref={stage} className={`cinema-stage ${theater?'theater':''} ${showChat?'':'chat-hidden'}`}>
-    <div className="layout"><section className="player-column"><div className="screen" onPointerMove={revealTools} onPointerDown={revealTools} onFocusCapture={revealTools}>
-     {localReady?<><video key={room.media_key} data-media-key={room.media_key} ref={video} src={`${base()}offline-media?key=${encodeURIComponent(room.media_key)}`} controls controlsList="nofullscreen" playsInline preload="metadata" onPlay={()=>native('play')} onPause={()=>native('pause')} onSeeking={()=>{if(!skip.current.seek)localUntil.current=performance.now()+6000;}} onSeeked={()=>native('seek')} onEnded={()=>control(false)} onLoadedMetadata={()=>synchronize()} onError={()=>setError('No se pudo reproducir la copia local. Revisa el archivo o vuelve a descargarlo.')}/>{blocked&&<button className="activate" onClick={()=>video.current?.play().then(()=>setBlocked(false)).catch(()=>setError('Toca play en el video para activarlo.'))}><Play size={18}/>Reproducir</button>}</>:<div className="empty"><img src={asset('nailong-cinema.webp')} alt="Nailong esperando la película"/>{room?.media_key?<><h2>{movieName}</h2><button className="primary" disabled={working||!workerReady} onClick={()=>saveLocal()}><Download size={17}/>Descargar película</button></>:<label className={`file-button ${working?'disabled':''}`}><Upload size={17}/>{data?.pending?'Continuar subida':'Subir película'}<input type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" disabled={working||!data} onChange={e=>{const file=e.target.files?.[0];if(file)upload(file);e.target.value='';}}/></label>}</div>}
-     {localReady&&<span className="movie-caption">{movieName}</span>}
-     <div className="reaction-layer" aria-hidden="true">{floating.map(item=><div className="floating-reaction" key={item.id} style={{left:`${item.x}%`,'--tilt':`${item.tilt}deg`} as any}><span>{item.body}</span><small>{item.name}</small></div>)}</div>
-     <div className={`player-tools ${controlsVisible||!playing||emojiOpen?'visible':''}`}><button className="player-button" data-emoji-trigger aria-label="Reacciones" title="Reacciones" aria-expanded={emojiOpen} onClick={()=>setEmojiOpen(!emojiOpen)}><Smile size={20}/></button><button className={`player-button ${showChat?'selected':''}`} aria-label="Mostrar u ocultar chat" title="Chat" aria-pressed={showChat} onClick={()=>setShowChat(!showChat)}><MessageCircle size={19}/></button><button className="player-button" aria-label={theater?'Salir de pantalla completa':'Pantalla completa'} title={theater?'Salir de pantalla completa':'Pantalla completa'} onClick={cinemaMode}>{theater?<Minimize2 size={20}/>:<Maximize2 size={20}/>}</button></div>
-    </div>
+   <div ref={stage} className={`cinema-stage ${theater?'theater':''} ${showChat||emojiOpen?'panel-open':''}`} onKeyDown={playerKey}>
+    <section className="player-column">
+     <div className={`screen ${localReady?'has-film':''}`} aria-label="Reproductor" tabIndex={localReady?0:undefined}
+       onPointerMove={event=>{if(event.pointerType==='mouse')revealTools();}} onFocusCapture={revealTools}>
+      {localReady ? <>
+       <video key={room.media_key} data-media-key={room.media_key} ref={video} muted={muted}
+         src={`${base()}offline-media?key=${encodeURIComponent(room.media_key)}`} playsInline preload="auto"
+         onPlay={()=>setPlaying(true)} onPause={()=>{setPlaying(false);setWaiting(false);}}
+         onEnded={()=>setPlaying(false)} onPlaying={()=>setWaiting(false)} onWaiting={()=>{if(!video.current?.paused)setWaiting(true);}}
+         onTimeUpdate={e=>setPosition(e.currentTarget.currentTime)}
+         onDurationChange={e=>setDuration(Number.isFinite(e.currentTarget.duration)?e.currentTarget.duration:0)}
+         onLoadedMetadata={()=>synchronize()}
+         onError={()=>{setWaiting(false);setError('No se pudo reproducir la copia local. Revisa el formato o vuelve a descargarla.');}}/>
+       <button type="button" className="screen-tap" tabIndex={-1} aria-label="Mostrar u ocultar controles" onClick={()=>{
+        if(showChat)closeChat();
+        else if(emojiOpen)setEmojiOpen(false);
+        else if(playing&&controlsVisible)setControlsVisible(false);
+        else revealTools();
+       }}/>
+       {blocked&&<button className="activate" onClick={playFromTap}><Play size={18}/>Toca para seguir</button>}
+       {waiting&&!blocked&&<span className="player-status" role="status">Cargando video…</span>}
+      </> : <div className="empty">
+       <img src={asset('nailong-cinema.webp')} alt=""/>
+       {room?.media_key ? <>
+        <h2>{movieName}</h2>
+        <button className="primary" disabled={working||!workerReady} onClick={()=>saveLocal()}><Download size={17}/>{saved&&!saved.complete?'Continuar descarga':'Descargar película'}</button>
+       </> : <label className={`file-button ${working?'disabled':''}`}><Upload size={17}/>{data?.pending?'Continuar subida':'Subir película'}
+        <input type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" disabled={working||!data} onChange={e=>{const file=e.target.files?.[0];if(file)upload(file);e.target.value='';}}/>
+       </label>}
+      </div>}
+      <div className="reaction-layer" aria-hidden="true">{floating.map(item=><div className="floating-reaction" key={item.id} style={{left:`${item.x}%`,'--tilt':`${item.tilt}deg`} as any}><span>{item.body}</span><small>{item.name}</small></div>)}</div>
+      <div className={`playback-controls ${controlsVisible||!playing||showChat||emojiOpen?'visible':''}`}>
+       {localReady&&<>
+        <div className="transport">
+         <button className="player-button" aria-label="Retroceder 10 segundos" onClick={()=>seekFromControl((video.current?.currentTime??0)-10)}><RotateCcw size={22}/><span>10</span></button>
+         <button className="player-button play-button" aria-label={playing?'Pausar':'Reproducir'} onClick={playFromTap}>{playing?<Pause size={27} fill="currentColor"/>:<Play size={27} fill="currentColor"/>}</button>
+         <button className="player-button" aria-label="Adelantar 10 segundos" onClick={()=>seekFromControl((video.current?.currentTime??0)+10)}><RotateCw size={22}/><span>10</span></button>
+        </div>
+       </>}
+       <div className="playback-bar">
+        {localReady&&<div className="timeline">
+         <span>{formatTime(scrub??position)}</span>
+         <input type="range" min={0} max={duration||1} step={0.1} disabled={!duration} value={Math.min(scrub??position,duration)}
+          aria-label="Posición de reproducción" aria-valuetext={`${formatTime(scrub??position)} de ${formatTime(duration)}`}
+          onPointerDown={()=>{scrubbing.current=true;clearTimeout(uiTimer.current);}}
+          onPointerUp={e=>{if(scrubbing.current){scrubbing.current=false;seekFromControl(Number(e.currentTarget.value));setScrub(null);revealTools();}}}
+          onPointerCancel={()=>{scrubbing.current=false;setScrub(null);revealTools();}}
+          onChange={e=>{const value=Number(e.target.value);if(scrubbing.current)setScrub(value);else seekFromControl(value);}}/>
+         <span>{formatTime(duration)}</span>
+        </div>}
+        <div className="player-actions">
+         {localReady&&<button className="player-button" aria-label={muted?'Activar sonido':'Silenciar'} onClick={()=>setMuted(!muted)}>{muted?<VolumeX size={20}/>:<Volume2 size={20}/>}</button>}
+         <div className="social-actions">
+          <button className={`player-button ${showChat?'selected':''}`} data-chat-trigger aria-label="Chat" aria-expanded={showChat} aria-controls={showChat?'room-chat':undefined} onClick={()=>{
+           if(showChat)closeChat();else{setEmojiOpen(false);stickToBottom.current=true;setShowChat(true);}
+          }}><MessageCircle size={20}/>{hasUnread&&<span className="unread"><span className="sr">Nuevos mensajes</span></span>}</button>
+          <button className={`player-button ${emojiOpen?'selected':''}`} data-emoji-trigger aria-label="Reacciones" aria-expanded={emojiOpen} onClick={()=>{closeChat();setEmojiOpen(!emojiOpen);}}><Smile size={20}/></button>
+          {localReady&&<button className="player-button" aria-label={theater?'Salir de pantalla completa':'Pantalla completa'} onClick={cinemaMode}>{theater?<Minimize2 size={20}/>:<Maximize2 size={20}/>}</button>}
+         </div>
+        </div>
+       </div>
+      </div>
+     </div>
     {transfer!==null&&<div className="transfer"><div><span>{transferLabel}</span><strong>{transfer}%</strong></div><progress aria-label={transferLabel} value={transfer} max="100"/>{hashProgress===null&&<button className="quiet" onClick={()=>uploadProgress!==null?stopUpload.current=true:downloadAbort.current?.abort()}>Pausar</button>}</div>}
     {data?.pending&&!working&&!room?.media_key&&<div className="pending"><span>{data.pending.name}</span><button className="quiet" onClick={discard}>Cancelar subida</button></div>}
     </section>
-    {showChat&&<aside className="chat"><div className="chat-heading"><h2>Chat</h2><div className="participants">{data?.people?.map((person:any)=><span className="avatar" key={person.id} title={`${person.name}${person.saved===room?.media_key&&room?.media_key?' · Listo':''}`}>{Array.from(String(person.name||'?'))[0]}</span>)}</div></div><div ref={chat} className="messages" role="log" aria-live="polite">{data?.messages?.map((m:any)=><div className={`message ${m.name===name?'own':''} ${m.kind==='reaction'?'emoji-message':''}`} key={m.id}><div><strong>{m.name}</strong><time>{new Date(m.created).toLocaleTimeString('es-MX',{hour:'2-digit',minute:'2-digit'})}</time></div><p>{m.body}</p></div>)}</div><form onSubmit={e=>{e.preventDefault();send();}}><label className="sr" htmlFor="message">Mensaje</label><input id="message" value={message} maxLength={600} onChange={e=>setMessage(e.target.value)} placeholder="Mensaje" autoComplete="off"/><button className="send-button" type="submit" disabled={!message.trim()} aria-label="Enviar mensaje">↑</button></form></aside>}
-    </div>
-    {emojiOpen&&<EmojiPicker url={asset('emoji-catalog.json')} onClose={()=>setEmojiOpen(false)} onSelect={emoji=>{setEmojiOpen(false);send(emoji,'reaction');}}/>}
+    {showChat&&<aside id="room-chat" ref={chatPanel} className="chat" aria-label="Chat de la sala" onPointerDownCapture={keepPanelOpen} onKeyDownCapture={keepPanelOpen} onWheel={keepPanelOpen}>
+     <div className="chat-heading"><h2>Chat</h2><button className="player-button" aria-label="Cerrar chat" onClick={()=>closeChat(true)}><X size={19}/></button></div>
+     <div ref={chat} className="messages" role="log" aria-live="polite" onScroll={e=>{
+      const list=e.currentTarget;stickToBottom.current=list.scrollHeight-list.scrollTop-list.clientHeight<40;keepPanelOpen();
+     }}>{data?.messages?.length?data.messages.map((m:any)=><div className={`message ${m.name===name?'own':''} ${m.kind==='reaction'?'emoji-message':''}`} key={m.id}><div><strong>{m.name}</strong><time>{new Date(m.created).toLocaleTimeString('es-MX',{hour:'2-digit',minute:'2-digit'})}</time></div><p>{m.body}</p></div>):<p className="chat-empty">Aquí aparecerán sus mensajes.</p>}</div>
+     <form onSubmit={e=>{e.preventDefault();stickToBottom.current=true;keepPanelOpen();void send();}}>
+      <label className="sr" htmlFor="message">Mensaje</label>
+      <input id="message" value={message} maxLength={600} onChange={e=>{pendingDraft.current=e.target.value;setMessage(e.target.value);keepPanelOpen();}} placeholder="Escribe un mensaje" autoComplete="off"/>
+      <button className="send-button" type="submit" disabled={!message.trim()} aria-label="Enviar mensaje"><Send size={17}/></button>
+     </form>
+    </aside>}
+    {emojiOpen&&<EmojiPicker url={asset('emoji-catalog.json')} onActivity={keepPanelOpen} onClose={()=>setEmojiOpen(false)} onSelect={emoji=>{setEmojiOpen(false);void send(emoji,'reaction');}}/>}
     {theater&&(error||notice)&&<div className="theater-notice" role="status">{error||notice}<button aria-label="Cerrar aviso" onClick={()=>{setError('');setNotice('');}}><X size={15}/></button></div>}
+   </div>
+   <div className="room-status">
+    {localReady&&<span>Guardada aquí</span>}
+    {room?.media_key&&<span>{readyCount} {readyCount===1?'dispositivo listo':'dispositivos listos'}</span>}
+    {!connected&&data&&<span role="status"><WifiOff size={15}/>Sin conexión a la sala</span>}
    </div>
   </>}
   {!theater&&error&&<div className="error" role="alert">{error}<button aria-label="Cerrar error" onClick={()=>setError('')}><X size={17}/></button></div>}{!theater&&notice&&<div className="notice" role="status">{notice}</div>}
