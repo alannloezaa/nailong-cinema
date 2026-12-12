@@ -29,6 +29,13 @@
       "when": 1794617761426,
       "tag": "0003_condemned_doorman",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797090412361,
+      "tag": "0004_storage_operation_limits",
+      "breakpoints": true
     }
   ]
 }
