@@ -3,6 +3,10 @@ const DB='nailong-cinema-offline';
 let database;
 function open(){return database??=new Promise((resolve,reject)=>{const r=indexedDB.open(DB,1);r.onupgradeneeded=()=>{r.result.createObjectStore('files',{keyPath:'key'});r.result.createObjectStore('chunks',{keyPath:'id'});};r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
 async function get(store,key){const db=await open();return new Promise((resolve,reject)=>{const r=db.transaction(store).objectStore(store).get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
+async function getChunk(key,part){
+ const record=await get('chunks',`${key}:${part}`);
+ return record?.blob??(record?.bytes?new Blob([record.bytes]):undefined);
+}
 self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
 async function localVideo(request){
@@ -14,10 +18,10 @@ async function localVideo(request){
  if(request.method==='HEAD')return new Response(null,{status,headers});
  const firstPart=Math.floor(start/file.partSize);
  if(firstPart===Math.floor(end/file.partSize)){
-  const record=await get('chunks',`${key}:${firstPart}`);
-  if(!record?.blob)return new Response('Falta una parte guardada.',{status:404});
+  const blob=await getChunk(key,firstPart);
+  if(!blob)return new Response('Falta una parte guardada.',{status:404});
   const from=start-firstPart*file.partSize;
-  return new Response(record.blob.slice(from,from+end-start+1),{status,headers});
+  return new Response(blob.slice(from,from+end-start+1),{status,headers});
  }
  let cursor=start,currentPart=-1,blob;
  const stream=new ReadableStream({
@@ -26,7 +30,7 @@ async function localVideo(request){
     if(cursor>end){controller.close();return;}
     const part=Math.floor(cursor/file.partSize);
     if(part!==currentPart){
-     blob=(await get('chunks',`${key}:${part}`))?.blob;
+     blob=await getChunk(key,part);
      currentPart=part;
     }
     const from=cursor-part*file.partSize;
