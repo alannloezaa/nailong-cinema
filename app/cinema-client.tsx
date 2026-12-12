@@ -310,14 +310,14 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
         </div>}
         <div className="player-actions">
          {localReady&&<button className="player-button" aria-label={muted?'Activar sonido':'Silenciar'} onClick={()=>setMuted(!muted)}>{muted?<VolumeX size={20}/>:<Volume2 size={20}/>}</button>}
-         <div className="social-actions">
-          <button className={`player-button ${showChat?'selected':''}`} data-chat-trigger aria-label="Chat" aria-expanded={showChat} aria-controls={showChat?'room-chat':undefined} onClick={()=>{
-           if(showChat)closeChat();else{setEmojiOpen(false);stickToBottom.current=true;setShowChat(true);}
-          }}><MessageCircle size={20}/>{hasUnread&&<span className="unread"><span className="sr">Nuevos mensajes</span></span>}</button>
-          <button className={`player-button ${emojiOpen?'selected':''}`} data-emoji-trigger aria-label="Reacciones" aria-expanded={emojiOpen} onClick={()=>{closeChat();setEmojiOpen(!emojiOpen);}}><Smile size={20}/></button>
-          {localReady&&<button className="player-button" aria-label={theater?'Salir de pantalla completa':'Pantalla completa'} onClick={cinemaMode}>{theater?<Minimize2 size={20}/>:<Maximize2 size={20}/>}</button>}
-         </div>
+         {localReady&&<button className="player-button fullscreen-button" aria-label={theater?'Salir de pantalla completa':'Pantalla completa'} title={theater?'Salir de pantalla completa':'Pantalla completa'} onClick={cinemaMode}>{theater?<Minimize2 size={20}/>:<Maximize2 size={20}/>}</button>}
         </div>
+       </div>
+       <div className="social-actions" role="group" aria-label="Chat y reacciones">
+        <button className={`player-button ${showChat?'selected':''}`} data-chat-trigger aria-label="Chat" aria-description={hasUnread?'Nuevos mensajes':undefined} aria-expanded={showChat} aria-controls={showChat?'room-chat':undefined} onClick={()=>{
+         if(showChat)closeChat();else{setEmojiOpen(false);stickToBottom.current=true;setShowChat(true);}
+        }}><MessageCircle size={20}/><span className="social-label">Chat</span>{hasUnread&&<span className="unread" aria-hidden="true"/>}</button>
+        <button className={`player-button ${emojiOpen?'selected':''}`} data-emoji-trigger aria-label="Reacciones" aria-expanded={emojiOpen} onClick={()=>{closeChat();setEmojiOpen(!emojiOpen);}}><Smile size={20}/><span className="social-label">Reacciones</span></button>
        </div>
       </div>
      </div>

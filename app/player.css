@@ -74,8 +74,14 @@
 .timeline { display: flex; align-items: center; gap: 9px; font-size: 12px; font-variant-numeric: tabular-nums; }
 .timeline input { margin: 0; padding: 0; height: 44px; min-height: 44px; accent-color: var(--accent); background: transparent; touch-action: pan-y; }
 .player-actions, .social-actions { display: flex; align-items: center; }
-.player-actions { justify-content: space-between; }
-.social-actions { margin-left: auto; }
+.player-actions { justify-content: space-between; min-height: 44px; }
+.social-actions {
+  position: absolute;
+  right: max(var(--edge),env(safe-area-inset-right));
+  bottom: var(--safe-bottom);
+}
+.has-film .social-actions { right: calc(max(var(--edge),env(safe-area-inset-right)) + 44px); }
+.social-label { display: none; }
 .unread { position: absolute; top: 9px; right: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .activate { z-index: 6; }
 .screen:has(.activate) .transport, .panel-open .transport { visibility: hidden; }
@@ -160,5 +166,31 @@
 }
 @media (hover: hover) and (pointer: fine) {
   .player-button:hover { background: #fff2; }
+  .player-button:focus:not(:focus-visible) { outline: none; }
   .transport .play-button:hover { background: color-mix(in srgb,var(--accent),white 14%); }
+}
+@media (min-width: 761px) and (hover: hover) and (pointer: fine) {
+  .cinema-stage { --desktop-top: max(var(--edge),env(safe-area-inset-top)); }
+  .screen .social-actions {
+    top: var(--desktop-top);
+    right: max(var(--edge),env(safe-area-inset-right));
+    bottom: auto;
+    gap: 4px;
+    padding: 3px;
+    border-radius: 12px;
+    background: #14110de8;
+  }
+  .social-actions .player-button {
+    width: auto;
+    padding: 0 12px;
+    border-radius: 9px;
+  }
+  .social-label { display: inline; }
+  .social-actions .unread { top: 7px; right: 5px; }
+  .cinema-stage :is(.chat,.emoji-panel) {
+    top: calc(var(--desktop-top) + 58px);
+    bottom: auto;
+    max-height: calc(100% - var(--desktop-top) - var(--safe-bottom) - 114px);
+  }
+  .cinema-stage:not(.theater):has(.chat,.emoji-panel) .screen { min-height: 335px; }
 }
