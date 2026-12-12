@@ -9,7 +9,7 @@ export const messages=sqliteTable('messages',{
 export const uploads=sqliteTable('uploads',{
   id:text('id').primaryKey(),room:text('room').notNull(),key:text('key').notNull(),uploadId:text('upload_id').notNull(),name:text('name').notNull(),size:integer('size').notNull(),type:text('type').notNull(),fingerprint:text('fingerprint').notNull().default(''),parts:text('parts').notNull().default('[]'),
 },t=>[uniqueIndex('one_upload').on(t.room)]);
-export const devices=sqliteTable('devices',{id:text('id').primaryKey(),room:text('room').notNull(),name:text('name').notNull(),saved:text('saved'),seen:integer('seen').notNull()});
+export const devices=sqliteTable('devices',{id:text('id').primaryKey(),room:text('room').notNull(),name:text('name').notNull(),saved:text('saved'),saving:text('saving'),seen:integer('seen').notNull()});
 export const uploadParts=sqliteTable('upload_parts',{id:text('id').primaryKey(),upload:text('upload').notNull(),part:integer('part').notNull(),etag:text('etag').notNull(),digest:text('digest').notNull()});
 export const controlSequences=sqliteTable('control_sequences',{id:text('id').primaryKey(),seq:integer('seq').notNull()});
 export const storageOperations=sqliteTable('storage_operations',{

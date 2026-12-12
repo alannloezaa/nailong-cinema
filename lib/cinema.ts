@@ -39,10 +39,21 @@ export async function cinema(req:Request,env:{DB?:D1Database;BUCKET?:R2Bucket}){
   if(!key||await hash(key)!==room.secret)fail('Necesitas el enlace privado para entrar.',401);
   if(p[1]==='title'&&req.method==='POST'){const b=await body(),title=String(b.title||'').trim().slice(0,60);if(!title)fail('Escribe un nombre para la sala.');await db.prepare('UPDATE rooms SET title=? WHERE id=?').bind(title,id).run();return json({ok:true,title});}
   if(!p[1]&&req.method==='GET'){
-   const [msgs,pending,people]=await Promise.all([db.prepare('SELECT * FROM messages WHERE room=? ORDER BY id DESC LIMIT 60').bind(id).all(),db.prepare('SELECT id,name,size,parts FROM uploads WHERE room=?').bind(id).first(),db.prepare('SELECT id,name,saved,seen FROM devices WHERE room=? AND seen>? ORDER BY seen DESC').bind(id,Date.now()-60000).all()]);
+   const [msgs,pending,people]=await Promise.all([db.prepare('SELECT * FROM messages WHERE room=? ORDER BY id DESC LIMIT 60').bind(id).all(),db.prepare('SELECT id,name,size,parts FROM uploads WHERE room=?').bind(id).first(),db.prepare('SELECT id,name,saved,saving,seen FROM devices WHERE room=? AND seen>? ORDER BY seen DESC').bind(id,Date.now()-60000).all()]);
    const {secret,...safe}=room;return json({room:safe,messages:msgs.results.reverse(),pending,people:people.results,now:Date.now()});
   }
-  if(p[1]==='ready'&&req.method==='POST'){const b=await body(),device=String(b.device||'').slice(0,80);if(!device)fail('Dispositivo no válido.');await db.prepare('INSERT INTO devices (id,room,name,saved,seen) VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,saved=excluded.saved,seen=excluded.seen').bind(`${id}:${device}`,id,String(b.name||'Acompañante').slice(0,30),b.saved===room.media_key?b.saved:null,Date.now()).run();return json({ok:true});}
+  if(p[1]==='ready'&&req.method==='POST'){
+   const b=await body(),device=String(b.device||'').slice(0,80);
+   if(!device)fail('Dispositivo no válido.');
+   const mediaKey=room.media_key;
+   const saved=mediaKey&&b.saved===mediaKey?mediaKey:null;
+   const saving=!saved&&mediaKey&&b.saving===mediaKey?mediaKey:null;
+   await db.prepare(`
+    INSERT INTO devices (id,room,name,saved,saving,seen) VALUES (?,?,?,?,?,?)
+    ON CONFLICT(id) DO UPDATE SET name=excluded.name,saved=excluded.saved,saving=excluded.saving,seen=excluded.seen
+   `).bind(`${id}:${device}`,id,String(b.name||'Acompañante').slice(0,30),saved,saving,Date.now()).run();
+   return json({ok:true});
+  }
   if(p[1]==='control'&&req.method==='POST'){
    const b=await body(),pos=Number(b.position),seq=Number(b.seq),controller=String(b.controller||'').slice(0,80);if(!Number.isFinite(pos)||pos<0||pos>86400)fail('Posición no válida.');if(!room.media_key)fail('Primero sube la película.');if(b.media_key!==room.media_key)fail('La película de la sala cambió.',409);if(!controller||!Number.isSafeInteger(seq)||seq<1)fail('Control no válido.');
    const cid=`${id}:${controller}`,result=await db.batch([db.prepare('INSERT OR IGNORE INTO control_sequences (id,seq) VALUES (?,0)').bind(cid),db.prepare('UPDATE rooms SET position=?,playing=?,updated=?,version=version+1 WHERE id=? AND media_key=? AND ?>COALESCE((SELECT seq FROM control_sequences WHERE id=?),0)').bind(pos,b.playing?1:0,Date.now(),id,b.media_key,seq,cid),db.prepare('UPDATE control_sequences SET seq=? WHERE id=? AND seq<?').bind(seq,cid,seq)]);return json({ok:true,applied:result[1].meta.changes===1});

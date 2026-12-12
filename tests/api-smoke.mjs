@@ -25,6 +25,13 @@ r=await call(`${id}/upload`,{cookie,method:'POST',body:spec});resumed=await r.js
 r=await call(`${id}/upload/${up.id}/finish`,{cookie,method:'POST',body:{}});assert.equal(r.status,200,await r.clone().text());checks++;
 r=await call(`${id}/media`);assert.equal(r.status,401);checks++;
 const media_key=`${id}/${up.id}`;
+const reportDevice=(cookie,device,media)=>call(`${id}/ready`,{cookie,method:'POST',body:{device,name:'Mismo nombre',...media}});
+await reportDevice(cookie,'host',{saved:media_key});
+await reportDevice(friend,'guest',{saving:media_key});
+const readDevices=async()=>Object.fromEntries((await (await call(id,{cookie})).json()).people.map(person=>[person.id.split(':').at(-1),person]));
+let devices=await readDevices();assert.equal(devices.host.saved,media_key);assert.equal(devices.guest.saving,media_key);assert.equal(devices.guest.saved,null);checks++;
+await reportDevice(friend,'guest',{saved:media_key,saving:'old-film'});
+devices=await readDevices();assert.equal(devices.guest.saved,media_key);assert.equal(devices.guest.saving,null);checks++;
 r=await call(`${id}/media?key=another-file`,{cookie});assert.equal(r.status,409);checks++;
 r=await call(`${id}/media?key=${encodeURIComponent(media_key)}`,{cookie:friend,headers:{Range:'bytes=100-999'}});assert.equal(r.status,206);assert.equal(r.headers.get('content-range'),`bytes 100-999/${bytes.length}`);assert.equal(r.headers.get('x-media-key'),media_key);assert.equal(r.headers.get('etag'),`"${media_key}"`);assert.deepEqual(Buffer.from(await r.arrayBuffer()),bytes.subarray(100,1000));checks++;
 r=await call(`${id}/media`,{cookie,headers:{Range:'bytes=-10'}});assert.equal(r.status,206);assert.deepEqual(Buffer.from(await r.arrayBuffer()),bytes.subarray(-10));checks++;
