@@ -106,6 +106,11 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
   lastRead.current=data?.messages?.at(-1)?.id??lastRead.current;
   if(stickToBottom.current&&chat.current)chat.current.scrollTop=chat.current.scrollHeight;
  },[showChat,data?.messages?.at(-1)?.id]);
+ useEffect(()=>{
+  if(!showChat&&!emojiOpen)return;
+  const panel=stage.current?.querySelector<HTMLElement>('.chat, .emoji-panel');
+  if(panel&&getComputedStyle(panel).position==='relative')panel.scrollIntoView({block:'nearest'});
+ },[showChat,emojiOpen]);
  useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(''),5000);return()=>clearTimeout(timer);},[notice]);
  useEffect(()=>{
   const changed=()=>{if(!document.fullscreenElement)setTheater(false);};
@@ -215,7 +220,7 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
  function closeChat(restoreFocus=false){
   if(chatPanel.current?.contains(document.activeElement))(document.activeElement as HTMLElement).blur();
   setShowChat(false);
-  if(restoreFocus)stage.current?.querySelector<HTMLElement>('[data-chat-trigger]')?.focus();
+  if(restoreFocus)stage.current?.querySelector<HTMLElement>('[data-chat-trigger]')?.focus({preventScroll:true});
  }
  function keepPanelOpen(){
   clearTimeout(panelTimer.current);
@@ -254,13 +259,15 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
  const hasUnread=!showChat&&Boolean(data?.messages?.some((m:any)=>m.id>lastRead.current&&m.kind==='text'&&m.name!==name));
  const readyCount=room?.media_key?data?.people?.filter((person:any)=>person.saved===room.media_key).length:0;
  const transfer=hashProgress??uploadProgress??downloadProgress,transferLabel=hashProgress!==null?'Preparando película':uploadProgress!==null?'Subiendo película':'Descargando película';
+ const openPanel=showChat||emojiOpen;
+ const showControls=controlsVisible||!playing||openPanel;
  return <main>
   <header className="topbar"><a className="brand" href={base()}><img src={asset('nailong-logo.png')} alt=""/><span>Nailong <strong>Cinema</strong></span></a><div className="header-actions"><button className="icon-button" aria-label="Personalizar" title="Personalizar" onClick={()=>settings.current?.showModal()}><Settings2 size={19}/></button></div></header>
   {!id?<section className="welcome"><img className="welcome-art" src={asset('nailong-cinema.webp')} alt="Nailong con palomitas"/><div className="welcome-copy"><h1>Una peli juntos.</h1><p>Película sincronizada, chat y reacciones.</p>{deploymentPending?<p role="status">Las salas aún no están disponibles en esta dirección.</p>:<><form onSubmit={e=>{e.preventDefault();create();}}><label>Tu nombre<input value={name} required maxLength={30} onChange={e=>saveName(e.target.value)} autoComplete="nickname"/></label><button className="primary" disabled={busy||!name.trim()} type="submit"><Film size={18}/>{busy?'Preparando…':'Crear sala'}</button></form>{last&&<a className="back" href={last}>Volver a mi sala</a>}</>}</div></section>:<>
    <div className="room-heading"><div className="room-name"><h1>{room?.title||'Nuestra sala'}</h1><button className="icon-button" aria-label="Cambiar nombre de la sala" title="Cambiar nombre" onClick={()=>{setTitleDraft(room?.title||'Nuestra sala');renameModal.current?.showModal();}}><Pencil size={15}/></button></div><button className="soft" onClick={copyInvite}><Link2 size={16}/>Compartir link</button></div>
-   <div ref={stage} className={`cinema-stage ${theater?'theater':''} ${showChat||emojiOpen?'panel-open':''}`} onKeyDown={playerKey}>
+   <div ref={stage} className={`cinema-stage ${theater?'theater':''} ${openPanel?'panel-open':''} ${showControls?'show-controls':''}`} onKeyDown={playerKey}>
     <section className="player-column">
-     <div className={`screen ${localReady?'has-film':''}`} aria-label="Reproductor" tabIndex={localReady?0:undefined}
+     <div className="screen" aria-label="Reproductor" tabIndex={localReady?0:undefined}
        onPointerMove={event=>{if(event.pointerType==='mouse')revealTools();}} onFocusCapture={revealTools}>
       {localReady ? <>
        <video key={room.media_key} data-media-key={room.media_key} ref={video} muted={muted}
@@ -289,16 +296,15 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
        </label>}
       </div>}
       <div className="reaction-layer" aria-hidden="true">{floating.map(item=><div className="floating-reaction" key={item.id} style={{left:`${item.x}%`,'--tilt':`${item.tilt}deg`} as any}><span>{item.body}</span><small>{item.name}</small></div>)}</div>
-      <div className={`playback-controls ${controlsVisible||!playing||showChat||emojiOpen?'visible':''}`}>
+      <div className="playback-controls">
        {localReady&&<>
         <div className="transport">
          <button className="player-button" aria-label="Retroceder 10 segundos" onClick={()=>seekFromControl((video.current?.currentTime??0)-10)}><RotateCcw size={22}/><span>10</span></button>
          <button className="player-button play-button" aria-label={playing?'Pausar':'Reproducir'} onClick={playFromTap}>{playing?<Pause size={27} fill="currentColor"/>:<Play size={27} fill="currentColor"/>}</button>
          <button className="player-button" aria-label="Adelantar 10 segundos" onClick={()=>seekFromControl((video.current?.currentTime??0)+10)}><RotateCw size={22}/><span>10</span></button>
         </div>
-       </>}
        <div className="playback-bar">
-        {localReady&&<div className="timeline">
+        <div className="timeline">
          <span>{formatTime(scrub??position)}</span>
          <input type="range" min={0} max={duration||1} step={0.1} disabled={!duration} value={Math.min(scrub??position,duration)}
           aria-label="Posición de reproducción" aria-valuetext={`${formatTime(scrub??position)} de ${formatTime(duration)}`}
@@ -307,19 +313,21 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
           onPointerCancel={()=>{scrubbing.current=false;setScrub(null);revealTools();}}
           onChange={e=>{const value=Number(e.target.value);if(scrubbing.current)setScrub(value);else seekFromControl(value);}}/>
          <span>{formatTime(duration)}</span>
-        </div>}
+        </div>
         <div className="player-actions">
-         {localReady&&<button className="player-button" aria-label={muted?'Activar sonido':'Silenciar'} onClick={()=>setMuted(!muted)}>{muted?<VolumeX size={20}/>:<Volume2 size={20}/>}</button>}
-         {localReady&&<button className="player-button fullscreen-button" aria-label={theater?'Salir de pantalla completa':'Pantalla completa'} title={theater?'Salir de pantalla completa':'Pantalla completa'} onClick={cinemaMode}>{theater?<Minimize2 size={20}/>:<Maximize2 size={20}/>}</button>}
+         <button className="player-button" aria-label={muted?'Activar sonido':'Silenciar'} onClick={()=>setMuted(!muted)}>{muted?<VolumeX size={20}/>:<Volume2 size={20}/>}</button>
+         <button className="player-button" aria-label={theater?'Salir de pantalla completa':'Pantalla completa'} title={theater?'Salir de pantalla completa':'Pantalla completa'} onClick={cinemaMode}>{theater?<Minimize2 size={20}/>:<Maximize2 size={20}/>}</button>
         </div>
        </div>
-       <div className="social-actions" role="group" aria-label="Chat y reacciones">
+       </>}
+      </div>
+     </div>
+     <div className="social-actions" role="group" aria-label="Chat y reacciones"
+       onPointerMove={event=>{if(event.pointerType==='mouse')revealTools();}} onFocusCapture={revealTools}>
         <button className={`player-button ${showChat?'selected':''}`} data-chat-trigger aria-label="Chat" aria-description={hasUnread?'Nuevos mensajes':undefined} aria-expanded={showChat} aria-controls={showChat?'room-chat':undefined} onClick={()=>{
          if(showChat)closeChat();else{setEmojiOpen(false);stickToBottom.current=true;setShowChat(true);}
         }}><MessageCircle size={20}/><span className="social-label">Chat</span>{hasUnread&&<span className="unread" aria-hidden="true"/>}</button>
-        <button className={`player-button ${emojiOpen?'selected':''}`} data-emoji-trigger aria-label="Reacciones" aria-expanded={emojiOpen} onClick={()=>{closeChat();setEmojiOpen(!emojiOpen);}}><Smile size={20}/><span className="social-label">Reacciones</span></button>
-       </div>
-      </div>
+        <button className={`player-button ${emojiOpen?'selected':''}`} data-emoji-trigger aria-label="Reacciones" aria-expanded={emojiOpen} aria-controls={emojiOpen?'room-reactions':undefined} onClick={()=>{closeChat();setEmojiOpen(!emojiOpen);}}><Smile size={20}/><span className="social-label">Reacciones</span></button>
      </div>
     {transfer!==null&&<div className="transfer"><div><span>{transferLabel}</span><strong>{transfer}%</strong></div><progress aria-label={transferLabel} value={transfer} max="100"/>{hashProgress===null&&<button className="quiet" onClick={()=>uploadProgress!==null?stopUpload.current=true:downloadAbort.current?.abort()}>Pausar</button>}</div>}
     {data?.pending&&!working&&!room?.media_key&&<div className="pending"><span>{data.pending.name}</span><button className="quiet" onClick={discard}>Cancelar subida</button></div>}
