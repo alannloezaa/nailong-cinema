@@ -1,6 +1,6 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
-import {Film,Link2,Download,HardDrive,Maximize2,Minimize2,MessageCircle,Settings2,Upload,Play,Pause,X,WifiOff,Trash2,Smile,Pencil,Send,RotateCcw,RotateCw,Volume2,VolumeX} from 'lucide-react';
+import {Film,Link2,Download,HardDrive,Maximize2,Minimize2,MessageCircle,Settings2,Upload,Play,Pause,X,WifiOff,Trash2,Smile,Pencil,Send,RotateCcw,RotateCw,Volume2,VolumeX,Check} from 'lucide-react';
 import {enableOffline,getSaved,storeFilm,removeSaved,type SavedFilm} from './offline';
 import {fileFingerprint} from './file-fingerprint';
 import EmojiPicker from './emoji-picker';
@@ -28,6 +28,8 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
  const video=useRef<HTMLVideoElement>(null),stage=useRef<HTMLDivElement>(null),chat=useRef<HTMLDivElement>(null),settings=useRef<HTMLDialogElement>(null),latest=useRef<any>(null),stopUpload=useRef(false),downloadAbort=useRef<AbortController|null>(null),seenReactions=useRef(new Set<number>()),initializedReactions=useRef(false),reactionTimers=useRef<ReturnType<typeof setTimeout>[]>([]),reactionsOn=useRef(true);
  const sample=useRef<PlaybackSample|null>(null),sync=useRef(createPlaybackSync()),playAttempt=useRef<{key:string}|null>(null),roomPlayingRef=useRef(false),requestRoomUpdate=useRef(()=>{}),scrubbing=useRef(false),controlsSettledAt=useRef(0),panelTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined),chatPanel=useRef<HTMLElement>(null),pendingDraft=useRef(''),lastRead=useRef(0),stickToBottom=useRef(true);
  const room=data?.room,localReady=!!(saved?.complete&&saved.key===room?.media_key&&(!room?.fingerprint||saved.fingerprint===room.fingerprint)&&workerReady),working=hashProgress!==null||uploadProgress!==null||downloadProgress!==null;
+ const [deviceId,setDeviceId]=useState('');
+ const savingMedia=downloadProgress!==null?room?.media_key:null;
  function remember(roomId:string,key:string){const link=`${location.origin}${base()}?s=${roomId}#${key}`;localStorage.setItem(`nc-link-${roomId}`,link);localStorage.setItem('nc-last',link);setInvite(link);setLast(link);}
  useEffect(()=>{
   const roomId=new URLSearchParams(location.search).get('s')||'',storedName=localStorage.getItem('nc-name')||'';setName(storedName||(roomId?'':'Alan'));setLast(localStorage.getItem('nc-last')||'');setTheme(localStorage.getItem('nc-theme-v2')||'cafe');setReactions(localStorage.getItem('nc-reactions')!=='off');setPreferencesLoaded(true);
@@ -35,14 +37,26 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
   if(roomId&&!deploymentPending){const stored=localStorage.getItem(`nc-link-${roomId}`);roomKey=location.hash.slice(1)||(stored?new URL(stored).hash.slice(1):'');if(roomKey)api(`${roomId}/join`,'POST',{key:roomKey}).then(()=>{remember(roomId,roomKey);history.replaceState({},'',`${base()}?s=${roomId}`);setId(roomId);if(!storedName)setNeedsProfile(true);}).catch(e=>setError(e.message));else setId(roomId);}
   return()=>{downloadAbort.current?.abort();reactionTimers.current.forEach(clearTimeout);};
  },[]);
- useEffect(()=>{if(!preferencesLoaded)return;document.documentElement.dataset.theme=theme;localStorage.setItem('nc-theme-v2',theme);},[theme,preferencesLoaded]);
+ useEffect(()=>{
+  if(!preferencesLoaded)return;
+  document.documentElement.dataset.theme=theme;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content',theme==='oliva'?'#121713':theme==='noche'?'#111420':'#111215');
+  localStorage.setItem('nc-theme-v2',theme);
+ },[theme,preferencesLoaded]);
  useEffect(()=>{if(needsProfile)profileModal.current?.showModal();else profileModal.current?.close();},[needsProfile]);
  useEffect(()=>{document.title=room?.title?`${room.title} · Nailong Cinema`:'Nailong Cinema';},[room?.title]);
  useEffect(()=>{reactionsOn.current=reactions;localStorage.setItem('nc-reactions',reactions?'on':'off');},[reactions]);
  useEffect(()=>{if(!room?.media_key){setSaved(undefined);return;}let alive=true;getSaved(room.media_key).then(file=>{if(alive)setSaved(file);}).catch(()=>{});return()=>{alive=false;};},[room?.media_key]);
  useEffect(()=>{
-  if(!id)return;let device=localStorage.getItem('nc-device');if(!device){device=crypto.randomUUID();localStorage.setItem('nc-device',device);}const pulse=()=>api(`${id}/ready`,'POST',{device,name:name||'Acompañante',saved:localReady?room?.media_key:null}).catch(()=>{});pulse();const timer=setInterval(pulse,15000);return()=>clearInterval(timer);
- },[id,name,localReady,room?.media_key]);
+  if(!id)return;
+  const device=localStorage.getItem('nc-device')||crypto.randomUUID();
+  localStorage.setItem('nc-device',device);
+  setDeviceId(device);
+  const pulse=()=>api(`${id}/ready`,'POST',{device,name:name||'Acompañante',saved:localReady?room?.media_key:null,saving:savingMedia}).catch(()=>{});
+  pulse();
+  const timer=setInterval(pulse,15000);
+  return()=>clearInterval(timer);
+ },[id,name,localReady,room?.media_key,savingMedia]);
  function floatReaction(m:any){
   if(m.kind!=='reaction'||seenReactions.current.has(m.id))return;
   seenReactions.current.add(m.id);
@@ -316,15 +330,37 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
  }
  const movieName=room?.name?.replace(/\.[^.]+$/,'')||'';
  const hasUnread=!showChat&&Boolean(data?.messages?.some((m:any)=>m.id>lastRead.current&&m.kind==='text'&&m.name!==name));
- const readyCount=room?.media_key?data?.people?.filter((person:any)=>person.saved===room.media_key).length:0;
+ const others=((data?.people??[]) as {id:string;name:string;saved:string|null;saving?:string|null}[]).filter(person=>person.id!==`${id}:${deviceId}`);
  const transfer=hashProgress??uploadProgress??downloadProgress,transferLabel=hashProgress!==null?'Preparando película':uploadProgress!==null?'Subiendo película':'Descargando película';
  const openPanel=showChat||emojiOpen;
  const showControls=controlsVisible||!playing||openPanel;
  const playbackStatus=!localReady||blocked?'':waiting?'Cargando video…':sendingControls||seeking?'Sincronizando…':'';
- return <main>
-  <header className="topbar"><a className="brand" href={base()}><img src={asset('nailong-logo.png')} alt=""/><span>Nailong <strong>Cinema</strong></span></a><div className="header-actions"><button className="icon-button" aria-label="Personalizar" title="Personalizar" onClick={()=>settings.current?.showModal()}><Settings2 size={19}/></button></div></header>
-  {!id?<section className="welcome"><img className="welcome-art" src={asset('nailong-cinema.webp')} alt="Nailong con palomitas"/><div className="welcome-copy"><h1>Una peli juntos.</h1><p>Película sincronizada, chat y reacciones.</p>{deploymentPending?<p role="status">Las salas aún no están disponibles en esta dirección.</p>:<><form onSubmit={e=>{e.preventDefault();create();}}><label>Tu nombre<input value={name} required maxLength={30} onChange={e=>saveName(e.target.value)} autoComplete="nickname"/></label><button className="primary" disabled={busy||!name.trim()} type="submit"><Film size={18}/>{busy?'Preparando…':'Crear sala'}</button></form>{last&&<a className="back" href={last}>Volver a mi sala</a>}</>}</div></section>:<>
-   <div className="room-heading"><div className="room-name"><h1>{room?.title||'Nuestra sala'}</h1><button className="icon-button" aria-label="Cambiar nombre de la sala" title="Cambiar nombre" onClick={()=>{setTitleDraft(room?.title||'Nuestra sala');renameModal.current?.showModal();}}><Pencil size={15}/></button></div><button className="soft" onClick={copyInvite}><Link2 size={16}/>Compartir link</button></div>
+ return <main className={id?'cinema-room':''}>
+  <header className="topbar">
+   <a className="brand" href={base()}><img src={asset('nailong-logo.png')} alt=""/><span>Nailong <strong>Cinema</strong></span></a>
+   <button className="icon-button glass-control" aria-label="Personalizar" title="Personalizar" onClick={()=>settings.current?.showModal()}><Settings2 size={19}/></button>
+  </header>
+  {!id?<section className="welcome">
+   <div className="welcome-copy">
+    <h1>Una peli juntos.</h1>
+    <p>Reproducción sincronizada y chat en una sala privada.</p>
+    {deploymentPending?<p role="status">Las salas aún no están disponibles en esta dirección.</p>:<>
+     <form onSubmit={e=>{e.preventDefault();create();}}>
+      <label>Tu nombre<input value={name} required maxLength={30} onChange={e=>saveName(e.target.value)} autoComplete="nickname"/></label>
+      <button className="primary" disabled={busy||!name.trim()} type="submit"><Film size={18}/>{busy?'Preparando…':'Crear sala'}</button>
+     </form>
+     {last&&<a className="back" href={last}>Volver a mi sala</a>}
+    </>}
+   </div>
+   <div className="welcome-scene"><img className="welcome-art" src={asset('nailong-cinema.webp')} alt="Nailong con palomitas"/></div>
+  </section>:<>
+   <div className="room-heading">
+    <div className="room-name">
+     <h1>{room?.title||'Nuestra sala'}</h1>
+     <button className="icon-button" aria-label="Cambiar nombre de la sala" title="Cambiar nombre" disabled={!data} onClick={()=>{setTitleDraft(room?.title||'Nuestra sala');renameModal.current?.showModal();}}><Pencil size={16}/></button>
+    </div>
+    <button className="soft glass-control" disabled={!invite} onClick={copyInvite}><Link2 size={17}/>Invitar</button>
+   </div>
    <div ref={stage} className={`cinema-stage ${theater?'theater':''} ${openPanel?'panel-open':''} ${showControls?'show-controls':''}`} onKeyDown={playerKey}>
     <section className="player-column">
      <div className="screen" aria-label="Reproductor" tabIndex={localReady?0:undefined}
@@ -349,13 +385,18 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
        {blocked&&<button className="activate" onClick={followPlayback}><Play size={18}/>Toca para seguir</button>}
        {playbackStatus&&<span className="player-status" role="status">{playbackStatus}</span>}
       </> : <div className="empty">
+       <div className="empty-copy">
+        <h2 title={movieName||undefined}>{movieName||'La película de hoy'}</h2>
+        {room?.media_key ? <>
+         <p>Guárdala en este dispositivo para empezar.</p>
+         <button className="primary" disabled={working||!workerReady} onClick={()=>saveLocal()}><Download size={17}/>{saved&&!saved.complete?'Continuar descarga':'Descargar película'}</button>
+        </> : <>
+         <label className={`file-button ${working||!data?'disabled':''}`}><Upload size={17}/>{data?.pending?'Continuar subida':'Subir película'}
+          <input type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" disabled={working||!data} onChange={e=>{const file=e.target.files?.[0];if(file)upload(file);e.target.value='';}}/>
+         </label>
+        </>}
+       </div>
        <img src={asset('nailong-cinema.webp')} alt=""/>
-       {room?.media_key ? <>
-        <h2>{movieName}</h2>
-        <button className="primary" disabled={working||!workerReady} onClick={()=>saveLocal()}><Download size={17}/>{saved&&!saved.complete?'Continuar descarga':'Descargar película'}</button>
-       </> : <label className={`file-button ${working?'disabled':''}`}><Upload size={17}/>{data?.pending?'Continuar subida':'Subir película'}
-        <input type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" disabled={working||!data} onChange={e=>{const file=e.target.files?.[0];if(file)upload(file);e.target.value='';}}/>
-       </label>}
       </div>}
       <div className="reaction-layer" aria-hidden="true">{floating.map(item=><div className="floating-reaction" key={item.id} style={{left:`${item.x}%`,'--tilt':`${item.tilt}deg`} as any}><span>{item.body}</span><small>{item.name}</small></div>)}</div>
       <div className="playback-controls">
@@ -408,16 +449,26 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
     {emojiOpen&&<EmojiPicker url={asset('emoji-catalog.json')} onActivity={keepPanelOpen} onClose={()=>setEmojiOpen(false)} onSelect={emoji=>{setEmojiOpen(false);void send(emoji,'reaction');}}/>}
     {theater&&(error||notice)&&<div className="theater-notice" role="status">{error||notice}<button aria-label="Cerrar aviso" onClick={()=>{setError('');setNotice('');}}><X size={15}/></button></div>}
    </div>
-   <div className="room-status">
-    {localReady&&<span>Guardada aquí</span>}
-    {room?.media_key&&<span>{readyCount} {readyCount===1?'dispositivo listo':'dispositivos listos'}</span>}
-    {!connected&&data&&<span role="status"><WifiOff size={15}/>Sin conexión a la sala</span>}
-   </div>
+   {room?.media_key&&<ul className="readiness" aria-label="Película guardada por dispositivo">
+    <li className="readiness-item">
+     <span className="readiness-icon" data-ready={localReady}><Check size={15}/></span>
+     <div><strong>Tú</strong><span>{localReady?'Guardada aquí':downloadProgress!==null?`Descargando · ${downloadProgress}%`:'Falta descargar'}</span></div>
+    </li>
+    {others.map(person=>{
+     const ready=person.saved===room.media_key;
+     return <li key={person.id} className="readiness-item">
+      <span className="readiness-icon" data-ready={ready}><Check size={15}/></span>
+      <div><strong>{person.name}</strong><span>{ready?'Película guardada':person.saving===room.media_key?'Descargando':'Pendiente de guardar'}</span></div>
+     </li>;
+    })}
+    {others.length===0&&<li className="readiness-waiting">Esperando a tu compañía</li>}
+   </ul>}
+   {!connected&&data&&<p className="room-offline" role="status"><WifiOff size={15}/>Sin conexión a la sala</p>}
   </>}
   {!theater&&error&&<div className="error" role="alert">{error}<button aria-label="Cerrar error" onClick={()=>setError('')}><X size={17}/></button></div>}{!theater&&notice&&<div className="notice" role="status">{notice}</div>}
   <dialog ref={renameModal}><form onSubmit={e=>{e.preventDefault();renameRoom();}}><div className="dialog-heading"><h2>Nombre de la sala</h2><button className="icon-button" type="button" aria-label="Cerrar" onClick={()=>renameModal.current?.close()}><X size={18}/></button></div><label className="sr" htmlFor="room-title">Nombre de la sala</label><input id="room-title" value={titleDraft} onChange={e=>setTitleDraft(e.target.value)} maxLength={60} required autoFocus/><button className="primary" type="submit" disabled={!titleDraft.trim()}>Guardar</button></form></dialog>
   <dialog ref={profileModal} onCancel={e=>{if(!name.trim())e.preventDefault();}}><form onSubmit={e=>{e.preventDefault();if(profileDraft.trim()){saveName(profileDraft.trim());setNeedsProfile(false);}}}><h2>Tu nombre</h2><label className="sr" htmlFor="profile-name">Tu nombre</label><input id="profile-name" value={profileDraft} onChange={e=>setProfileDraft(e.target.value)} maxLength={30} required autoFocus autoComplete="nickname"/><button className="primary" type="submit" disabled={!profileDraft.trim()}>Entrar</button><a className="back" href={base()}>Volver</a></form></dialog>
-  <dialog ref={settings}><div className="dialog-heading"><h2>Personalizar</h2><button className="icon-button" aria-label="Cerrar personalización" onClick={()=>settings.current?.close()}><X size={18}/></button></div><label>Tu nombre<input value={name} maxLength={30} onChange={e=>saveName(e.target.value)}/></label><label>Ambiente<select value={theme} onChange={e=>setTheme(e.target.value)}><option value="cafe">Café</option><option value="oliva">Oliva</option><option value="noche">Noche</option></select></label><label className="switch-row"><span>Reacciones en pantalla</span><input type="checkbox" checked={reactions} onChange={e=>setReactions(e.target.checked)}/></label>{room?.media_key&&<div className="settings-movie"><span>{movieName}</span><div><label className={`file-button secondary ${working?'disabled':''}`}><HardDrive size={16}/>Usar archivo local<input type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" disabled={working} onChange={async e=>{const file=e.target.files?.[0];e.target.value='';if(!file)return;settings.current?.close();try{setHashProgress(0);const fingerprint=await fileFingerprint(file,setHashProgress);setHashProgress(null);if(file.size!==room.size||fingerprint!==room.fingerprint)throw new Error('Este archivo no coincide con la película de la sala.');await saveLocal(file);}catch(error:any){setHashProgress(null);setError(error.message);}}}/></label><button className="quiet" disabled={working} onClick={async()=>{if(confirm('¿Eliminar la copia local de este dispositivo?')){await removeSaved(room.media_key);setSaved(undefined);settings.current?.close();}}}>Liberar espacio local</button><button className="quiet danger" disabled={working} onClick={()=>{settings.current?.close();remove();}}><Trash2 size={14}/>Eliminar película de la sala</button></div></div>}</dialog>
-  <footer><a href="https://alannloezaa.github.io/nailong-fm/" target="_blank" rel="noreferrer">Nailong FM ↗</a></footer>
+  <dialog ref={settings}><div className="dialog-heading"><h2>Personalizar</h2><button className="icon-button" aria-label="Cerrar personalización" onClick={()=>settings.current?.close()}><X size={18}/></button></div><label>Tu nombre<input value={name} maxLength={30} onChange={e=>saveName(e.target.value)}/></label><label>Ambiente<select value={theme} onChange={e=>setTheme(e.target.value)}><option value="cafe">Grafito</option><option value="oliva">Oliva</option><option value="noche">Noche</option></select></label><label className="switch-row"><span>Reacciones en pantalla</span><input type="checkbox" checked={reactions} onChange={e=>setReactions(e.target.checked)}/></label>{room?.media_key&&<div className="settings-movie"><span>{movieName}</span><div><label className={`file-button secondary ${working?'disabled':''}`}><HardDrive size={16}/>Usar archivo local<input type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov" disabled={working} onChange={async e=>{const file=e.target.files?.[0];e.target.value='';if(!file)return;settings.current?.close();try{setHashProgress(0);const fingerprint=await fileFingerprint(file,setHashProgress);setHashProgress(null);if(file.size!==room.size||fingerprint!==room.fingerprint)throw new Error('Este archivo no coincide con la película de la sala.');await saveLocal(file);}catch(error:any){setHashProgress(null);setError(error.message);}}}/></label><button className="quiet" disabled={working} onClick={async()=>{if(confirm('¿Eliminar la copia local de este dispositivo?')){await removeSaved(room.media_key);setSaved(undefined);settings.current?.close();}}}>Liberar espacio local</button><button className="quiet danger" disabled={working} onClick={()=>{settings.current?.close();remove();}}><Trash2 size={14}/>Eliminar película de la sala</button></div></div>}</dialog>
+  {!id&&<footer><a href="https://alannloezaa.github.io/nailong-fm/" target="_blank" rel="noreferrer">Nailong FM ↗</a></footer>}
  </main>;
 }
