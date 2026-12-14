@@ -24,8 +24,9 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
  const renameModal=useRef<HTMLDialogElement>(null),profileModal=useRef<HTMLDialogElement>(null),controlsQueue=useRef<Promise<unknown>>(Promise.resolve()),controlsPending=useRef(0),controllerId=useRef(''),controlSeq=useRef(0),uiTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
  const [id,setId]=useState(''),[invite,setInvite]=useState(''),[name,setName]=useState(''),[data,setData]=useState<any>(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[message,setMessage]=useState(''),[busy,setBusy]=useState(false),[uploadProgress,setUploadProgress]=useState<number|null>(null),[downloadProgress,setDownloadProgress]=useState<number|null>(null),[connected,setConnected]=useState(false),[blocked,setBlocked]=useState(false),[last,setLast]=useState(''),[saved,setSaved]=useState<SavedFilm>(),[workerReady,setWorkerReady]=useState(false),[theater,setTheater]=useState(false),[showChat,setShowChat]=useState(false),[theme,setTheme]=useState('cafe'),[reactions,setReactions]=useState(true),[floating,setFloating]=useState<any[]>([]),[playing,setPlaying]=useState(false);
  const [position,setPosition]=useState(0),[duration,setDuration]=useState(0),[muted,setMuted]=useState(false),[scrub,setScrub]=useState<number|null>(null),[waiting,setWaiting]=useState(false);
+ const [roomPlaying,setRoomPlaying]=useState(false),[sendingControls,setSendingControls]=useState(false),[seeking,setSeeking]=useState(false);
  const video=useRef<HTMLVideoElement>(null),stage=useRef<HTMLDivElement>(null),chat=useRef<HTMLDivElement>(null),settings=useRef<HTMLDialogElement>(null),latest=useRef<any>(null),stopUpload=useRef(false),downloadAbort=useRef<AbortController|null>(null),seenReactions=useRef(new Set<number>()),initializedReactions=useRef(false),reactionTimers=useRef<ReturnType<typeof setTimeout>[]>([]),reactionsOn=useRef(true);
- const sample=useRef<PlaybackSample|null>(null),sync=useRef(createPlaybackSync()),autoplay=useRef(''),gesture=useRef(false),scrubbing=useRef(false),controlsSettledAt=useRef(0),panelTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined),chatPanel=useRef<HTMLElement>(null),pendingDraft=useRef(''),lastRead=useRef(0),stickToBottom=useRef(true);
+ const sample=useRef<PlaybackSample|null>(null),sync=useRef(createPlaybackSync()),playAttempt=useRef<{key:string}|null>(null),roomPlayingRef=useRef(false),requestRoomUpdate=useRef(()=>{}),scrubbing=useRef(false),controlsSettledAt=useRef(0),panelTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined),chatPanel=useRef<HTMLElement>(null),pendingDraft=useRef(''),lastRead=useRef(0),stickToBottom=useRef(true);
  const room=data?.room,localReady=!!(saved?.complete&&saved.key===room?.media_key&&(!room?.fingerprint||saved.fingerprint===room.fingerprint)&&workerReady),working=hashProgress!==null||uploadProgress!==null||downloadProgress!==null;
  function remember(roomId:string,key:string){const link=`${location.origin}${base()}?s=${roomId}#${key}`;localStorage.setItem(`nc-link-${roomId}`,link);localStorage.setItem('nc-last',link);setInvite(link);setLast(link);}
  useEffect(()=>{
@@ -53,30 +54,51 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
   },2400);
   reactionTimers.current.push(timer);
  }
+ function setRoomTransport(nextPlaying:boolean){
+  roomPlayingRef.current=nextPlaying;
+  setRoomPlaying(nextPlaying);
+ }
+ function pauseVideo(v:HTMLVideoElement){
+  playAttempt.current=null;
+  v.pause();
+  setBlocked(false);
+  setWaiting(false);
+ }
+ function tryPlayback(v:HTMLVideoElement,fromGesture=false){
+  if(!v.paused||v.ended)return;
+  const key=`${v.dataset.mediaKey}:${sample.current?.room.version??''}`;
+  if(!fromGesture&&playAttempt.current?.key===key)return;
+  const attempt={key};
+  playAttempt.current=attempt;
+  void v.play().then(()=>{
+   if(video.current!==v||playAttempt.current!==attempt)return;
+   playAttempt.current=null;
+   setBlocked(false);
+  }).catch(error=>{
+   if(video.current!==v||playAttempt.current!==attempt)return;
+   if(error?.name==='NotAllowedError')setBlocked(true);
+   else if(error?.name==='AbortError')playAttempt.current=null;
+   else setError('No se pudo reproducir este archivo en este navegador.');
+  });
+ }
  function synchronize(recovering=false){
   const v=video.current,current=sample.current;
-  if(!v||!current||v.dataset.mediaKey!==current.room.media_key||!v.readyState||v.seeking||
-    controlsPending.current||scrubbing.current||gesture.current||document.hidden)return;
+  if(!v||!current||v.dataset.mediaKey!==current.room.media_key||controlsPending.current||current.receivedAt<controlsSettledAt.current)return;
+  const nextPlaying=Boolean(current.room.playing);
+  setRoomTransport(nextPlaying);
+  // Pausing is safe during a seek, buffering or while play() is still pending.
+  if(!nextPlaying)pauseVideo(v);
+  if(!v.readyState||v.seeking||scrubbing.current||document.hidden)return;
   const target=sync.current.position(current,v,performance.now(),recovering);
   if(target!==undefined)v.currentTime=target;
-  if(!current.room.playing){v.pause();setBlocked(false);autoplay.current='';return;}
-  const attempt=`${current.room.media_key}:${current.room.version}`;
-  if(v.paused&&!v.ended&&autoplay.current!==attempt){
-   autoplay.current=attempt;
-   v.play().then(()=>{
-    if(autoplay.current===attempt)autoplay.current='';
-    setBlocked(false);
-   }).catch(e=>{
-    if(e.name==='NotAllowedError'&&video.current===v&&sample.current?.room.playing)setBlocked(true);
-    else if(autoplay.current===attempt)autoplay.current='';
-   });
-  }
+  if(nextPlaying)tryPlayback(v);
  }
  useEffect(()=>{
   if(!id)return;let active=true,timer:ReturnType<typeof setTimeout>;const controller=new AbortController();
-  let polling=false;
+  let polling=false,pollAgain=false,recovering=false;
   async function poll(){
-   if(polling)return;
+   if(!active)return;
+   if(polling){pollAgain=true;return;}
    polling=true;
    try{
     const requestedAt=performance.now(),next=await api(id,'GET',undefined,controller.signal);
@@ -88,18 +110,25 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
      if(!previous||['room','messages','pending','people'].some(key=>JSON.stringify(previous[key])!==JSON.stringify(next[key])))setData(next);
      if(requestedAt>=controlsSettledAt.current&&!controlsPending.current){
       sample.current={room:next.room,now:next.now,receivedAt,roundTrip:receivedAt-requestedAt};
-      synchronize();
+      synchronize(recovering);
+      recovering=false;
      }
     }
     if(initializedReactions.current)next.messages.filter((m:any)=>m.created>next.now-10000).forEach(floatReaction);
     else{next.messages.forEach((m:any)=>seenReactions.current.add(m.id));initializedReactions.current=true;lastRead.current=next.messages.at(-1)?.id??0;}
     setConnected(true);
    }catch(e:any){if(active){setConnected(false);if(!latest.current)setError(e.message);}}
-   finally{polling=false;if(active)timer=setTimeout(poll,document.hidden?3000:900);}
+   finally{
+    polling=false;
+    if(active)timer=setTimeout(poll,pollAgain?0:document.hidden?3000:800);
+    pollAgain=false;
+   }
   }
-  const visible=()=>{if(!document.hidden){clearTimeout(timer);void poll();}};
+  const refresh=()=>{clearTimeout(timer);void poll();};
+  const visible=()=>{if(!document.hidden){recovering=true;refresh();}};
+  requestRoomUpdate.current=refresh;
   poll();document.addEventListener('visibilitychange',visible);
-  return()=>{active=false;clearTimeout(timer);controller.abort();document.removeEventListener('visibilitychange',visible);};
+  return()=>{active=false;requestRoomUpdate.current=()=>{};clearTimeout(timer);controller.abort();document.removeEventListener('visibilitychange',visible);};
  },[id]);
  useEffect(()=>{
   if(!showChat)return;
@@ -155,43 +184,72 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
  function saveName(value:string){setName(value);localStorage.setItem('nc-name',value);}
  function control(v:HTMLVideoElement,nextPlaying:boolean){
   if(!id)return;
+  setRoomTransport(nextPlaying);
   controllerId.current||=crypto.randomUUID();
   const payload={playing:nextPlaying,position:v.currentTime,media_key:v.dataset.mediaKey,controller:controllerId.current,seq:++controlSeq.current};
   controlsPending.current++;
+  setSendingControls(true);
   controlsQueue.current=controlsQueue.current.then(async()=>{
    try{await api(`${id}/control`,'POST',payload);}
    catch(e:any){setError(e.message);}
-   finally{controlsSettledAt.current=performance.now();controlsPending.current--;}
+   finally{
+    controlsSettledAt.current=performance.now();
+    controlsPending.current--;
+    if(!controlsPending.current){setSendingControls(false);requestRoomUpdate.current();}
+   }
   });
+ }
+ function commandPlayback(nextPlaying:boolean){
+  const v=video.current;
+  if(!v)return;
+  if(nextPlaying&&v.ended)v.currentTime=0;
+  control(v,nextPlaying);
+  if(nextPlaying)tryPlayback(v,true);
+  else pauseVideo(v);
+ }
+ function followPlayback(){
+  const v=video.current;
+  const current=sample.current;
+  if(!v||!current?.room.playing||current.room.media_key!==v.dataset.mediaKey)return;
+  const target=playbackTarget(current,performance.now()-current.receivedAt,v.duration);
+  if(target<v.duration&&Math.abs(target-v.currentTime)>.35)v.currentTime=target;
+  tryPlayback(v,true);
  }
  function playFromTap(){
   const v=video.current;
-  if(!v)return;
-  if(!v.paused){v.pause();control(v,false);return;}
-  if(gesture.current)return;
-  const resumeRoom=blocked&&!v.ended;
-  const current=sample.current;
-  if(v.ended)v.currentTime=0;
-  else if(resumeRoom&&current?.room.playing&&current.room.media_key===v.dataset.mediaKey){
-   const target=playbackTarget(current,performance.now()-current.receivedAt,v.duration);
-   if(target<v.duration&&Math.abs(target-v.currentTime)>.9)v.currentTime=target;
-  }
-  gesture.current=true;
-  v.play().then(()=>{
-   setBlocked(false);
-   if(!resumeRoom||!current?.room.playing)control(v,true);
-  }).catch(error=>{
-   if(error.name!=='AbortError')setError('No se pudo reproducir este archivo en este navegador.');
-  }).finally(()=>{gesture.current=false;});
+  if(v)commandPlayback(v.ended||!roomPlayingRef.current);
  }
  function seekFromControl(value:number){
   const v=video.current;
   if(!v||!Number.isFinite(v.duration))return;
-  const resume=!v.paused||Boolean(sample.current?.room.playing&&blocked);
+  const resume=roomPlayingRef.current;
   v.currentTime=Math.max(0,Math.min(value,v.duration));
   setPosition(v.currentTime);
   control(v,resume&&v.currentTime<v.duration);
  }
+ useEffect(()=>{
+  if(!localReady||!('mediaSession' in navigator))return;
+  const media=navigator.mediaSession;
+  const handlers:Partial<Record<MediaSessionAction,MediaSessionActionHandler>>={
+   play:()=>{if(roomPlayingRef.current)followPlayback();else commandPlayback(true);},
+   pause:()=>commandPlayback(false),
+   seekto:({seekTime})=>{if(seekTime!==undefined)seekFromControl(seekTime);},
+   seekbackward:({seekOffset=10})=>{if(video.current)seekFromControl(video.current.currentTime-seekOffset);},
+   seekforward:({seekOffset=10})=>{if(video.current)seekFromControl(video.current.currentTime+seekOffset);},
+  };
+  for(const action of Object.keys(handlers) as MediaSessionAction[]){
+   try{media.setActionHandler(action,handlers[action]!);}catch{/* Some browsers implement a subset of actions. */}
+  }
+  return()=>{
+   for(const action of Object.keys(handlers) as MediaSessionAction[]){
+    try{media.setActionHandler(action,null);}catch{/* An unsupported action was never registered. */}
+   }
+  };
+ },[id,localReady]);
+ useEffect(()=>{
+  if(localReady&&'mediaSession' in navigator)navigator.mediaSession.playbackState=playing?'playing':'paused';
+  return()=>{if(localReady&&'mediaSession' in navigator)navigator.mediaSession.playbackState='none';};
+ },[localReady,playing]);
  async function send(text=message,kind='text'){if(!text.trim())return;if(!name.trim()){setNeedsProfile(true);return;}try{const m=await api(`${id}/chat`,'POST',{name,body:text,kind});floatReaction(m);if(kind==='text'&&text===pendingDraft.current){pendingDraft.current='';setMessage('');}setError('');}catch(e:any){setError(e.message);}}
  async function saveLocal(file?:File,spec=room){
   if(!spec?.media_key||!workerReady)return;setError('');const controller=new AbortController();downloadAbort.current=controller;setDownloadProgress(0);
@@ -238,8 +296,9 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
   return()=>clearTimeout(uiTimer.current);
  },[playing,showChat,emojiOpen]);
  useEffect(()=>{
-  setPosition(0);setDuration(0);setPlaying(false);setBlocked(false);setWaiting(false);setScrub(null);
-  scrubbing.current=false;autoplay.current='';
+  setPosition(0);setDuration(0);setPlaying(false);setBlocked(false);setWaiting(false);setSeeking(false);setScrub(null);
+  setRoomTransport(Boolean(sample.current?.room.media_key===room?.media_key&&sample.current?.room.playing));
+  scrubbing.current=false;playAttempt.current=null;
  },[room?.media_key,localReady]);
  function playerKey(event:React.KeyboardEvent){
   if(event.key==='Escape'){
@@ -261,6 +320,7 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
  const transfer=hashProgress??uploadProgress??downloadProgress,transferLabel=hashProgress!==null?'Preparando película':uploadProgress!==null?'Subiendo película':'Descargando película';
  const openPanel=showChat||emojiOpen;
  const showControls=controlsVisible||!playing||openPanel;
+ const playbackStatus=!localReady||blocked?'':waiting?'Cargando video…':sendingControls||seeking?'Sincronizando…':'';
  return <main>
   <header className="topbar"><a className="brand" href={base()}><img src={asset('nailong-logo.png')} alt=""/><span>Nailong <strong>Cinema</strong></span></a><div className="header-actions"><button className="icon-button" aria-label="Personalizar" title="Personalizar" onClick={()=>settings.current?.showModal()}><Settings2 size={19}/></button></div></header>
   {!id?<section className="welcome"><img className="welcome-art" src={asset('nailong-cinema.webp')} alt="Nailong con palomitas"/><div className="welcome-copy"><h1>Una peli juntos.</h1><p>Película sincronizada, chat y reacciones.</p>{deploymentPending?<p role="status">Las salas aún no están disponibles en esta dirección.</p>:<><form onSubmit={e=>{e.preventDefault();create();}}><label>Tu nombre<input value={name} required maxLength={30} onChange={e=>saveName(e.target.value)} autoComplete="nickname"/></label><button className="primary" disabled={busy||!name.trim()} type="submit"><Film size={18}/>{busy?'Preparando…':'Crear sala'}</button></form>{last&&<a className="back" href={last}>Volver a mi sala</a>}</>}</div></section>:<>
@@ -273,7 +333,9 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
        <video key={room.media_key} data-media-key={room.media_key} ref={video} muted={muted}
          src={`${base()}offline-media?key=${encodeURIComponent(room.media_key)}`} playsInline preload="auto"
          onPlay={()=>setPlaying(true)} onPause={()=>{setPlaying(false);setWaiting(false);}}
-         onEnded={()=>setPlaying(false)} onPlaying={()=>setWaiting(false)} onWaiting={()=>{if(!video.current?.paused)setWaiting(true);}}
+         onEnded={()=>{setPlaying(false);setWaiting(false);}} onPlaying={()=>{setWaiting(false);setBlocked(false);}}
+         onWaiting={()=>{if(roomPlayingRef.current)setWaiting(true);}}
+         onSeeking={()=>setSeeking(true)} onSeeked={()=>{setSeeking(false);synchronize();}}
          onTimeUpdate={e=>setPosition(e.currentTarget.currentTime)}
          onDurationChange={e=>setDuration(Number.isFinite(e.currentTarget.duration)?e.currentTarget.duration:0)}
          onLoadedMetadata={()=>synchronize()}
@@ -284,8 +346,8 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
         else if(playing&&controlsVisible)setControlsVisible(false);
         else revealTools();
        }}/>
-       {blocked&&<button className="activate" onClick={playFromTap}><Play size={18}/>Toca para seguir</button>}
-       {waiting&&!blocked&&<span className="player-status" role="status">Cargando video…</span>}
+       {blocked&&<button className="activate" onClick={followPlayback}><Play size={18}/>Toca para seguir</button>}
+       {playbackStatus&&<span className="player-status" role="status">{playbackStatus}</span>}
       </> : <div className="empty">
        <img src={asset('nailong-cinema.webp')} alt=""/>
        {room?.media_key ? <>
@@ -300,7 +362,7 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
        {localReady&&<>
         <div className="transport">
          <button className="player-button" aria-label="Retroceder 10 segundos" onClick={()=>seekFromControl((video.current?.currentTime??0)-10)}><RotateCcw size={22}/><span>10</span></button>
-         <button className="player-button play-button" aria-label={playing?'Pausar':'Reproducir'} onClick={playFromTap}>{playing?<Pause size={27} fill="currentColor"/>:<Play size={27} fill="currentColor"/>}</button>
+         <button className="player-button play-button" aria-label={roomPlaying&&!video.current?.ended?'Pausar':'Reproducir'} onClick={playFromTap}>{roomPlaying&&!video.current?.ended?<Pause size={27} fill="currentColor"/>:<Play size={27} fill="currentColor"/>}</button>
          <button className="player-button" aria-label="Adelantar 10 segundos" onClick={()=>seekFromControl((video.current?.currentTime??0)+10)}><RotateCw size={22}/><span>10</span></button>
         </div>
        <div className="playback-bar">

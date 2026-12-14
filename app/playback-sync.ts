@@ -13,9 +13,9 @@ export type PlaybackSample = {
   roundTrip: number;
 };
 
-const DRIFT_THRESHOLD = 2.5;
-const DRIFT_CONFIRM_MS = 2400;
-const SEEK_COOLDOWN_MS = 12000;
+const DRIFT_THRESHOLD = 1.4;
+const DRIFT_CONFIRM_MS = 2200;
+const SEEK_COOLDOWN_MS = 10000;
 
 export function playbackTarget(sample: PlaybackSample, elapsed: number, duration: number) {
   const {room, now, roundTrip} = sample;
@@ -49,7 +49,7 @@ export function createPlaybackSync() {
 
       if (command || recovering || !room.playing) {
         driftSince = undefined;
-        if (Math.abs(drift) > (room.playing ? 0.9 : 0.35)) {
+        if (Math.abs(drift) > (room.playing ? 0.35 : 0.18)) {
           lastSeek = time;
           return target;
         }

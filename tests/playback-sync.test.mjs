@@ -12,7 +12,8 @@ const player = (currentTime, readyState = 4) => ({currentTime, duration: 120, re
 
 test('repeated subsecond drift leaves the local decoder alone', () => {
   const sync = createPlaybackSync();
-  for (let time = 0; time < 30000; time += 900) {
+  sync.position(makeSample(), player(20), 0);
+  for (let time = 900; time < 30000; time += 900) {
     assert.equal(sync.position(makeSample({}, time), player(19.2 + time / 1000), time), undefined);
   }
 });
@@ -34,4 +35,11 @@ test('room seeks and pauses apply immediately, including near the end', () => {
   sync.position(makeSample(), player(20), 0);
   assert.equal(sync.position(makeSample({version: 2, position: 115, playing: 0}), player(20), 0), 115);
   assert.equal(playbackTarget(makeSample({position: 119}), 5000, 120), 120);
+});
+
+test('a fresh playback command aligns positions without correcting ongoing subsecond drift', () => {
+  const sync=createPlaybackSync();
+  assert.equal(sync.position(makeSample({playing:0}),player(20),0),undefined);
+  assert.ok(sync.position(makeSample({version:2},100),player(19.6),100)>20);
+  assert.equal(sync.position(makeSample({version:2},2500),player(22),2500),undefined);
 });
