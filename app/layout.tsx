@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Nailong Cinema · Una peli juntos",
+  title: "Nailong Cinema",
   description: "Una sala privada con película sincronizada y chat.",
   icons: {
     icon: "/nailong-logo.png",

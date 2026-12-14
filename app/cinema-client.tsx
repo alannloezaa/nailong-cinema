@@ -342,8 +342,7 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
   </header>
   {!id?<section className="welcome">
    <div className="welcome-copy">
-    <h1>Una peli juntos.</h1>
-    <p>Reproducción sincronizada y chat en una sala privada.</p>
+    <h1>Mi plan favorito es contigo.</h1>
     {deploymentPending?<p role="status">Las salas aún no están disponibles en esta dirección.</p>:<>
      <form onSubmit={e=>{e.preventDefault();create();}}>
       <label>Tu nombre<input value={name} required maxLength={30} onChange={e=>saveName(e.target.value)} autoComplete="nickname"/></label>
