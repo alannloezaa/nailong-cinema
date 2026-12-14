@@ -9,6 +9,7 @@ let roomKey='';
 const base=()=>typeof location!=='undefined'&&location.pathname.startsWith('/nailong-cinema/')?'/nailong-cinema/':'/';
 const asset=(name:string)=>`${base()}${name}`;
 const apiOrigin=()=>typeof window!=='undefined'?String((window as any).NAILONG_API||''):'';
+type RoomMessage = {id:number; name:string; body:string; created:number; kind:'text'|'reaction'};
 function formatTime(seconds:number){
  const elapsed=Math.max(0,Math.floor(seconds));
  const fields=[Math.floor(elapsed/60)%60,elapsed%60];
@@ -26,8 +27,14 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
  const [position,setPosition]=useState(0),[duration,setDuration]=useState(0),[muted,setMuted]=useState(false),[scrub,setScrub]=useState<number|null>(null),[waiting,setWaiting]=useState(false);
  const [roomPlaying,setRoomPlaying]=useState(false),[sendingControls,setSendingControls]=useState(false),[seeking,setSeeking]=useState(false);
  const video=useRef<HTMLVideoElement>(null),stage=useRef<HTMLDivElement>(null),chat=useRef<HTMLDivElement>(null),settings=useRef<HTMLDialogElement>(null),latest=useRef<any>(null),stopUpload=useRef(false),downloadAbort=useRef<AbortController|null>(null),seenReactions=useRef(new Set<number>()),initializedReactions=useRef(false),reactionTimers=useRef<ReturnType<typeof setTimeout>[]>([]),reactionsOn=useRef(true);
- const sample=useRef<PlaybackSample|null>(null),sync=useRef(createPlaybackSync()),playAttempt=useRef<{key:string}|null>(null),roomPlayingRef=useRef(false),requestRoomUpdate=useRef(()=>{}),scrubbing=useRef(false),controlsSettledAt=useRef(0),panelTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined),chatPanel=useRef<HTMLElement>(null),pendingDraft=useRef(''),lastRead=useRef(0),stickToBottom=useRef(true);
+ const sample=useRef<PlaybackSample|null>(null),sync=useRef(createPlaybackSync()),playAttempt=useRef<{key:string}|null>(null),roomPlayingRef=useRef(false),requestRoomUpdate=useRef(()=>{}),scrubbing=useRef(false),controlsSettledAt=useRef(0),reactionPickerTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined),chatPanel=useRef<HTMLElement>(null),pendingDraft=useRef(''),lastRead=useRef(0),stickToBottom=useRef(true);
+ const sentTexts=useRef(new Set<number>());
+ const [pendingTexts,setPendingTexts]=useState(0);
  const room=data?.room,localReady=!!(saved?.complete&&saved.key===room?.media_key&&(!room?.fingerprint||saved.fingerprint===room.fingerprint)&&workerReady),working=hashProgress!==null||uploadProgress!==null||downloadProgress!==null;
+ const messages:RoomMessage[]=data?.messages??[];
+ const newestMessageId=messages.at(-1)?.id;
+ const chatVisible=showChat&&!(theater&&emojiOpen);
+ const openPanel=chatVisible||emojiOpen;
  const [deviceId,setDeviceId]=useState('');
  const savingMedia=downloadProgress!==null?room?.media_key:null;
  function remember(roomId:string,key:string){const link=`${location.origin}${base()}?s=${roomId}#${key}`;localStorage.setItem(`nc-link-${roomId}`,link);localStorage.setItem('nc-last',link);setInvite(link);setLast(link);}
@@ -145,15 +152,15 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
   return()=>{active=false;requestRoomUpdate.current=()=>{};clearTimeout(timer);controller.abort();document.removeEventListener('visibilitychange',visible);};
  },[id]);
  useEffect(()=>{
-  if(!showChat)return;
-  lastRead.current=data?.messages?.at(-1)?.id??lastRead.current;
+  if(!chatVisible)return;
+  lastRead.current=newestMessageId??lastRead.current;
   if(stickToBottom.current&&chat.current)chat.current.scrollTop=chat.current.scrollHeight;
- },[showChat,data?.messages?.at(-1)?.id]);
+ },[chatVisible,newestMessageId]);
  useEffect(()=>{
-  if(!showChat&&!emojiOpen)return;
-  const panel=stage.current?.querySelector<HTMLElement>('.chat, .emoji-panel');
+  if(!openPanel)return;
+  const panel=emojiOpen?stage.current?.querySelector<HTMLElement>('.emoji-panel'):chatPanel.current;
   if(panel&&getComputedStyle(panel).position==='relative')panel.scrollIntoView({block:'nearest'});
- },[showChat,emojiOpen]);
+ },[openPanel,emojiOpen]);
  useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(''),5000);return()=>clearTimeout(timer);},[notice]);
  useEffect(()=>{
   const changed=()=>{if(!document.fullscreenElement)setTheater(false);};
@@ -264,7 +271,21 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
   if(localReady&&'mediaSession' in navigator)navigator.mediaSession.playbackState=playing?'playing':'paused';
   return()=>{if(localReady&&'mediaSession' in navigator)navigator.mediaSession.playbackState='none';};
  },[localReady,playing]);
- async function send(text=message,kind='text'){if(!text.trim())return;if(!name.trim()){setNeedsProfile(true);return;}try{const m=await api(`${id}/chat`,'POST',{name,body:text,kind});floatReaction(m);if(kind==='text'&&text===pendingDraft.current){pendingDraft.current='';setMessage('');}setError('');}catch(e:any){setError(e.message);}}
+ async function send(text=message,kind:RoomMessage['kind']='text'){
+  if(!text.trim())return;
+  if(!name.trim()){setNeedsProfile(true);return;}
+  if(kind==='text')setPendingTexts(count=>count+1);
+  try{
+   const result:RoomMessage=await api(`${id}/chat`,'POST',{name,body:text,kind});
+   if(kind==='text'){
+    sentTexts.current.add(result.id);
+    if(text===pendingDraft.current){pendingDraft.current='';setMessage('');}
+   }else floatReaction(result);
+   requestRoomUpdate.current();
+   setError('');
+  }catch(e:any){setError(e.message);}
+  finally{if(kind==='text')setPendingTexts(count=>count-1);}
+ }
  async function saveLocal(file?:File,spec=room){
   if(!spec?.media_key||!workerReady)return;setError('');const controller=new AbortController();downloadAbort.current=controller;setDownloadProgress(0);
   try{const result=await storeFilm({key:spec.media_key,room:id,name:spec.name,size:spec.size,type:spec.type,fingerprint:spec.fingerprint},file||(async(start,end,signal)=>{const r=await fetch(`${apiOrigin()}/api/${id}/media?key=${encodeURIComponent(spec.media_key)}`,{credentials:apiOrigin()?'omit':'same-origin',signal,headers:{Range:`bytes=${start}-${end}`,Authorization:`Bearer ${roomKey}`}});if(r.status===409)throw new Error('La película de la sala cambió. Descarga la nueva.');if(r.status!==206||r.headers.get('Content-Range')!==`bytes ${start}-${end}/${spec.size}`||r.headers.get('X-Media-Key')!==spec.media_key||r.headers.get('ETag')!==`"${spec.media_key}"`)throw new Error('No se pudo verificar esta descarga. Puedes reanudarla.');return r.blob();}),setDownloadProgress,controller.signal);setSaved(result);}
@@ -287,28 +308,25 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
  function revealTools(){
   setControlsVisible(true);
   clearTimeout(uiTimer.current);
-  if(playing&&!showChat&&!emojiOpen&&!scrubbing.current)uiTimer.current=setTimeout(()=>setControlsVisible(false),3200);
+  if(playing&&!(theater&&openPanel)&&!scrubbing.current)uiTimer.current=setTimeout(()=>setControlsVisible(false),3200);
  }
  function closeChat(restoreFocus=false){
   if(chatPanel.current?.contains(document.activeElement))(document.activeElement as HTMLElement).blur();
   setShowChat(false);
   if(restoreFocus)stage.current?.querySelector<HTMLElement>('[data-chat-trigger]')?.focus({preventScroll:true});
  }
- function keepPanelOpen(){
-  clearTimeout(panelTimer.current);
-  panelTimer.current=setTimeout(()=>{
-   closeChat();
-   setEmojiOpen(false);
-  },emojiOpen?9000:15000);
+ function keepReactionsOpen(){
+  clearTimeout(reactionPickerTimer.current);
+  reactionPickerTimer.current=setTimeout(()=>setEmojiOpen(false),9000);
  }
  useEffect(()=>{
-  if(showChat||emojiOpen)keepPanelOpen();
-  return()=>clearTimeout(panelTimer.current);
- },[showChat,emojiOpen]);
+  if(emojiOpen)keepReactionsOpen();
+  return()=>clearTimeout(reactionPickerTimer.current);
+ },[emojiOpen]);
  useEffect(()=>{
   revealTools();
   return()=>clearTimeout(uiTimer.current);
- },[playing,showChat,emojiOpen]);
+ },[playing,theater,openPanel]);
  useEffect(()=>{
   setPosition(0);setDuration(0);setPlaying(false);setBlocked(false);setWaiting(false);setSeeking(false);setScrub(null);
   setRoomTransport(Boolean(sample.current?.room.media_key===room?.media_key&&sample.current?.room.playing));
@@ -329,11 +347,11 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
   if(event.key.toLowerCase()==='f')void cinemaMode();
  }
  const movieName=room?.name?.replace(/\.[^.]+$/,'')||'';
- const hasUnread=!showChat&&Boolean(data?.messages?.some((m:any)=>m.id>lastRead.current&&m.kind==='text'&&m.name!==name));
+ const unreadCount=chatVisible||pendingTexts?0:messages.filter(m=>m.id>lastRead.current&&m.kind==='text'&&!sentTexts.current.has(m.id)).length;
+ const unreadLabel=unreadCount===1?'1 mensaje sin leer':unreadCount>1?`${unreadCount} mensajes sin leer`:'';
  const others=((data?.people??[]) as {id:string;name:string;saved:string|null;saving?:string|null}[]).filter(person=>person.id!==`${id}:${deviceId}`);
  const transfer=hashProgress??uploadProgress??downloadProgress,transferLabel=hashProgress!==null?'Preparando película':uploadProgress!==null?'Subiendo película':'Descargando película';
- const openPanel=showChat||emojiOpen;
- const showControls=controlsVisible||!playing||openPanel;
+ const showControls=controlsVisible||!playing||(theater&&openPanel);
  const playbackStatus=!localReady||blocked?'':waiting?'Cargando video…':sendingControls||seeking?'Sincronizando…':'';
  return <main className={id?'cinema-room':''}>
   <header className="topbar">
@@ -360,7 +378,7 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
     </div>
     <button className="soft glass-control" disabled={!invite} onClick={copyInvite}><Link2 size={17}/>Invitar</button>
    </div>
-   <div ref={stage} className={`cinema-stage ${theater?'theater':''} ${openPanel?'panel-open':''} ${showControls?'show-controls':''}`} onKeyDown={playerKey}>
+   <div ref={stage} className={`cinema-stage ${theater?'theater':''} ${chatVisible?'chat-open':''} ${openPanel?'panel-open':''} ${showControls?'show-controls':''}`} onKeyDown={playerKey}>
     <section className="player-column">
      <div className="screen" aria-label="Reproductor" tabIndex={localReady?0:undefined}
        onPointerMove={event=>{if(event.pointerType==='mouse')revealTools();}} onFocusCapture={revealTools}>
@@ -376,8 +394,7 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
          onLoadedMetadata={()=>synchronize()}
          onError={()=>{setWaiting(false);setError('No se pudo reproducir la copia local. Revisa el formato o vuelve a descargarla.');}}/>
        <button type="button" className="screen-tap" tabIndex={-1} aria-label="Mostrar u ocultar controles" onClick={()=>{
-        if(showChat)closeChat();
-        else if(emojiOpen)setEmojiOpen(false);
+        if(emojiOpen)setEmojiOpen(false);
         else if(playing&&controlsVisible)setControlsVisible(false);
         else revealTools();
        }}/>
@@ -424,28 +441,31 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
        </>}
       </div>
      </div>
-     <div className="social-actions" role="group" aria-label="Chat y reacciones"
+     <div className="social-tray">
+      <div className="social-actions" role="group" aria-label="Chat y reacciones"
        onPointerMove={event=>{if(event.pointerType==='mouse')revealTools();}} onFocusCapture={revealTools}>
-        <button className={`player-button ${showChat?'selected':''}`} data-chat-trigger aria-label="Chat" aria-description={hasUnread?'Nuevos mensajes':undefined} aria-expanded={showChat} aria-controls={showChat?'room-chat':undefined} onClick={()=>{
-         if(showChat)closeChat();else{setEmojiOpen(false);stickToBottom.current=true;setShowChat(true);}
-        }}><MessageCircle size={20}/><span className="social-label">Chat</span>{hasUnread&&<span className="unread" aria-hidden="true"/>}</button>
-        <button className={`player-button ${emojiOpen?'selected':''}`} data-emoji-trigger aria-label="Reacciones" aria-expanded={emojiOpen} aria-controls={emojiOpen?'room-reactions':undefined} onClick={()=>{closeChat();setEmojiOpen(!emojiOpen);}}><Smile size={20}/><span className="social-label">Reacciones</span></button>
+        <button className={`player-button ${chatVisible?'selected':''}`} data-chat-trigger aria-label="Chat" aria-description={unreadLabel||undefined} aria-expanded={chatVisible} aria-controls={chatVisible?'room-chat':undefined} onClick={()=>{
+         if(chatVisible)closeChat();else{if(theater)setEmojiOpen(false);stickToBottom.current=true;setShowChat(true);}
+        }}><MessageCircle size={20}/><span className="social-label">Chat</span>{unreadCount>0&&<span className="unread" aria-hidden="true">{unreadCount}</span>}</button>
+        <button className={`player-button ${emojiOpen?'selected':''}`} data-emoji-trigger aria-label="Reacciones" aria-expanded={emojiOpen} aria-controls={emojiOpen?'room-reactions':undefined} onClick={()=>setEmojiOpen(!emojiOpen)}><Smile size={20}/><span className="social-label">Reacciones</span></button>
+      </div>
+      <span className="sr" role="status">{unreadLabel}</span>
+      {emojiOpen&&<EmojiPicker url={asset('emoji-catalog.json')} onActivity={keepReactionsOpen} onClose={()=>setEmojiOpen(false)} onSelect={emoji=>{setEmojiOpen(false);void send(emoji,'reaction');}}/>}
      </div>
     {transfer!==null&&<div className="transfer"><div><span>{transferLabel}</span><strong>{transfer}%</strong></div><progress aria-label={transferLabel} value={transfer} max="100"/>{hashProgress===null&&<button className="quiet" onClick={()=>uploadProgress!==null?stopUpload.current=true:downloadAbort.current?.abort()}>Pausar</button>}</div>}
     {data?.pending&&!working&&!room?.media_key&&<div className="pending"><span>{data.pending.name}</span><button className="quiet" onClick={discard}>Cancelar subida</button></div>}
     </section>
-    {showChat&&<aside id="room-chat" ref={chatPanel} className="chat" aria-label="Chat de la sala" onPointerDownCapture={keepPanelOpen} onKeyDownCapture={keepPanelOpen} onWheel={keepPanelOpen}>
+    {chatVisible&&<aside id="room-chat" ref={chatPanel} className="chat" aria-label="Chat de la sala">
      <div className="chat-heading"><h2>Chat</h2><button className="player-button" aria-label="Cerrar chat" onClick={()=>closeChat(true)}><X size={19}/></button></div>
      <div ref={chat} className="messages" role="log" aria-live="polite" onScroll={e=>{
-      const list=e.currentTarget;stickToBottom.current=list.scrollHeight-list.scrollTop-list.clientHeight<40;keepPanelOpen();
-     }}>{data?.messages?.length?data.messages.map((m:any)=><div className={`message ${m.name===name?'own':''} ${m.kind==='reaction'?'emoji-message':''}`} key={m.id}><div><strong>{m.name}</strong><time>{new Date(m.created).toLocaleTimeString('es-MX',{hour:'2-digit',minute:'2-digit'})}</time></div><p>{m.body}</p></div>):<p className="chat-empty">Aquí aparecerán sus mensajes.</p>}</div>
-     <form onSubmit={e=>{e.preventDefault();stickToBottom.current=true;keepPanelOpen();void send();}}>
+      const list=e.currentTarget;stickToBottom.current=list.scrollHeight-list.scrollTop-list.clientHeight<40;
+     }}>{messages.length?messages.map(m=><div className={`message ${m.kind==='reaction'?'emoji-message':''}`} key={m.id}><div><strong>{m.name}</strong><time dateTime={new Date(m.created).toISOString()}>{new Date(m.created).toLocaleTimeString('es-MX',{hour:'2-digit',minute:'2-digit'})}</time></div><p>{m.body}</p></div>):<p className="chat-empty">Aquí aparecerán sus mensajes.</p>}</div>
+     <form onSubmit={e=>{e.preventDefault();stickToBottom.current=true;void send();}}>
       <label className="sr" htmlFor="message">Mensaje</label>
-      <input id="message" value={message} maxLength={600} onChange={e=>{pendingDraft.current=e.target.value;setMessage(e.target.value);keepPanelOpen();}} placeholder="Escribe un mensaje" autoComplete="off"/>
+      <input id="message" value={message} maxLength={600} onChange={e=>{pendingDraft.current=e.target.value;setMessage(e.target.value);}} placeholder="Escribe un mensaje" autoComplete="off"/>
       <button className="send-button" type="submit" disabled={!message.trim()} aria-label="Enviar mensaje"><Send size={17}/></button>
      </form>
     </aside>}
-    {emojiOpen&&<EmojiPicker url={asset('emoji-catalog.json')} onActivity={keepPanelOpen} onClose={()=>setEmojiOpen(false)} onSelect={emoji=>{setEmojiOpen(false);void send(emoji,'reaction');}}/>}
     {theater&&(error||notice)&&<div className="theater-notice" role="status">{error||notice}<button aria-label="Cerrar aviso" onClick={()=>{setError('');setNotice('');}}><X size={15}/></button></div>}
    </div>
    {room?.media_key&&<ul className="readiness" aria-label="Película guardada por dispositivo">

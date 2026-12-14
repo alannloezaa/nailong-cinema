@@ -80,12 +80,22 @@
 .player-actions { justify-content: space-between; min-height: 44px; }
 .social-actions {
   justify-content: flex-end;
-  padding: 4px 0;
+  padding: 6px 0;
   gap: 4px;
 }
 .social-actions .player-button { width: auto; padding: 0 12px; border-radius: 9px; }
-.social-actions .unread { top: 7px; right: 5px; }
-.unread { position: absolute; top: 9px; right: 8px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.unread {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding-inline: 4px;
+  border-radius: 100px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
 .activate { z-index: 6; }
 .screen:has(.activate) .transport, .theater.panel-open .transport { visibility: hidden; }
 .theater.panel-open .timeline { visibility: hidden; }
@@ -115,11 +125,9 @@
   color: var(--text);
   overflow: hidden;
 }
-.chat { height: min(260px, 55dvh); }
-.chat:has(.chat-empty) { height: auto; }
+.chat { height: clamp(220px, 40dvh, 340px); }
 .chat-heading { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; min-height: 48px; padding: 0 6px 0 14px; border-bottom: 1px solid var(--line); }
 .chat-heading h2 { font-size: 15px; }
-.chat .messages { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .chat-empty { padding: 14px 0; color: var(--muted); font-size: 13px; }
 .chat form { flex: none; display: flex; gap: 8px; align-items: center; padding: 8px; border-top: 1px solid var(--line); }
 .chat input, .emoji-search input { min-height: 44px; font-size: 16px; }
@@ -164,12 +172,13 @@
   pointer-events: none;
   color: #fff8ec;
 }
-.theater.show-controls .social-actions, .theater .social-actions:has(:focus-visible) {
+.theater.show-controls .social-actions, .theater .social-actions:has(:focus-visible, .unread) {
   opacity: 1;
   pointer-events: auto;
 }
 .theater .social-actions .player-button { width: 44px; padding: 0; border-radius: 50%; }
 .theater .social-label { display: none; }
+.theater .unread { position: absolute; top: 0; right: 0; }
 .theater :is(.chat,.emoji-panel) {
   position: absolute;
   z-index: 12;
@@ -181,8 +190,12 @@
 .theater .transfer, .theater .pending { display: none; }
 .theater .reaction-layer { bottom: calc(46px + var(--safe-bottom)); }
 .theater .theater-notice { top: max(12px,env(safe-area-inset-top)); left: max(12px,env(safe-area-inset-left)); }
-.theater .chat { height: 380px; }
-.theater .chat:has(.chat-empty) { height: auto; }
+.theater .chat {
+  --chat-offset: clamp(var(--safe-bottom), calc(100% - 155px), calc(var(--panel-gap) + var(--safe-bottom)));
+  bottom: var(--chat-offset);
+  max-height: calc(100% - var(--chat-offset) - max(var(--edge),env(safe-area-inset-top)));
+  height: 380px;
+}
 @media (min-aspect-ratio: 1/1) {
   .theater :is(.chat,.emoji-panel) {
     width: min(340px, 43vw);
@@ -204,11 +217,10 @@
   .theater .timeline input { height: 34px; min-height: 34px; }
 }
 @media (hover: none) and (pointer: coarse) {
-  .theater :is(.chat,.emoji-panel):has(input:focus) {
+  .theater .emoji-panel:has(input:focus) {
     bottom: var(--safe-bottom);
     max-height: calc(100% - var(--safe-bottom) - max(var(--edge),env(safe-area-inset-top)));
   }
-  .theater .chat:has(input:focus) { height: 260px; }
 }
 @media (hover: hover) and (pointer: fine) {
   .player-button:hover { background: #fff2; }
@@ -217,41 +229,35 @@
 }
 @media (min-width: 761px) and (hover: hover) and (pointer: fine) {
   .cinema-stage { --desktop-top: max(var(--edge),env(safe-area-inset-top)); }
-  .cinema-stage .social-actions {
+  .cinema-stage:not(.theater) .social-tray { position: relative; }
+  .cinema-stage:not(.theater) .social-tray .emoji-panel {
     position: absolute;
-    z-index: 10;
+    z-index: 12;
+    right: var(--edge);
+    bottom: 100%;
+    width: min(340px, 100%);
+  }
+  .theater .social-actions {
     top: var(--desktop-top);
     right: max(var(--edge),env(safe-area-inset-right));
     bottom: auto;
-    gap: 4px;
     padding: 3px;
     border: 1px solid #ffffff35;
     border-radius: 100px;
     background: var(--player-glass);
-    opacity: 0;
-    pointer-events: none;
-    color: #fff8ec;
   }
-  .cinema-stage.show-controls .social-actions, .cinema-stage .social-actions:has(:focus-visible) {
-    opacity: 1;
-    pointer-events: auto;
-  }
-  .cinema-stage .social-actions .player-button {
-    width: auto;
-    padding: 0 12px;
-    border-radius: 100px;
-  }
-  .cinema-stage .social-label { display: inline; }
-  .cinema-stage :is(.chat,.emoji-panel) {
-    position: absolute;
-    z-index: 12;
+  .theater :is(.chat,.emoji-panel) {
     top: calc(var(--desktop-top) + 58px);
-    right: max(var(--edge),env(safe-area-inset-right));
     bottom: auto;
-    width: min(340px, calc(100% - var(--edge) * 2));
     max-height: calc(100% - var(--desktop-top) - var(--safe-bottom) - 114px);
   }
-  .cinema-stage .chat { height: 360px; }
-  .cinema-stage .chat:has(.chat-empty) { height: auto; }
-  .cinema-stage.panel-open .transport { visibility: hidden; }
+}
+@media (min-width: 960px) {
+  .cinema-stage.chat-open:not(.theater) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(285px, 27vw, 350px);
+    align-items: start;
+    gap: 16px;
+  }
+  .cinema-stage:not(.theater) .chat { height: clamp(320px, 58dvh, 500px); }
 }
