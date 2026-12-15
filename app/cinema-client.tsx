@@ -418,9 +418,9 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
       <div className="playback-controls">
        {localReady&&<>
         <div className="transport">
-         <button className="player-button" aria-label="Retroceder 10 segundos" onClick={()=>seekFromControl((video.current?.currentTime??0)-10)}><RotateCcw size={22}/><span>10</span></button>
+         <button className="player-button skip-button" aria-label="Retroceder 10 segundos" onClick={()=>seekFromControl((video.current?.currentTime??0)-10)}><RotateCcw size={17}/><span aria-hidden="true">−10 s</span></button>
          <button className="player-button play-button" aria-label={roomPlaying&&!video.current?.ended?'Pausar':'Reproducir'} onClick={playFromTap}>{roomPlaying&&!video.current?.ended?<Pause size={27} fill="currentColor"/>:<Play size={27} fill="currentColor"/>}</button>
-         <button className="player-button" aria-label="Adelantar 10 segundos" onClick={()=>seekFromControl((video.current?.currentTime??0)+10)}><RotateCw size={22}/><span>10</span></button>
+         <button className="player-button skip-button" aria-label="Adelantar 10 segundos" onClick={()=>seekFromControl((video.current?.currentTime??0)+10)}><RotateCw size={17}/><span aria-hidden="true">+10 s</span></button>
         </div>
        <div className="playback-bar">
         <div className="timeline">

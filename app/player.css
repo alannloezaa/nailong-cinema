@@ -24,10 +24,13 @@
   position: absolute;
   inset: 0;
   width: 100%;
+  padding: 0;
+  border: 0;
   border-radius: 0;
   background: transparent;
+  -webkit-tap-highlight-color: transparent;
 }
-.screen-tap:hover, .screen-tap:active { background: transparent; }
+.screen > .screen-tap:is(:hover,:active,:focus) { background: transparent; outline: none; }
 .playback-controls {
   position: absolute;
   inset: 0;
@@ -66,7 +69,13 @@
 .player-button:active { background: #fff2; }
 .player-button.selected { background: #fff3; }
 .transport .player-button { background: var(--player-glass); border-color: #ffffff35; }
-.transport .player-button span { position: absolute; top: 20px; font-size: 8px; line-height: 1; }
+.transport .skip-button {
+  width: 50px;
+  height: 50px;
+  flex-direction: column;
+  gap: 2px;
+}
+.skip-button span { font-size: 10px; line-height: 1; font-variant-numeric: tabular-nums; }
 .transport .play-button { width: 58px; height: 58px; background: #f7f3edf2; color: #1a181d; border-color: #fff7; }
 .playback-bar {
   position: absolute;
