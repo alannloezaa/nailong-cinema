@@ -10,6 +10,10 @@ const base=()=>typeof location!=='undefined'&&location.pathname.startsWith('/nai
 const asset=(name:string)=>`${base()}${name}`;
 const apiOrigin=()=>typeof window!=='undefined'?String((window as any).NAILONG_API||''):'';
 type RoomMessage = {id:number; name:string; body:string; created:number; kind:'text'|'reaction'};
+function setPlaybackRate(video:HTMLVideoElement|null,rate=1){
+ if(!video||video.playbackRate===rate)return;
+ try{video.playbackRate=rate;}catch{/* Keep playback available when the engine rejects this rate. */}
+}
 function formatTime(seconds:number){
  const elapsed=Math.max(0,Math.floor(seconds));
  const fields=[Math.floor(elapsed/60)%60,elapsed%60];
@@ -81,6 +85,7 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
  }
  function pauseVideo(v:HTMLVideoElement){
   playAttempt.current=null;
+  setPlaybackRate(v);
   v.pause();
   setBlocked(false);
   setWaiting(false);
@@ -109,10 +114,15 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
   setRoomTransport(nextPlaying);
   // Pausing is safe during a seek, buffering or while play() is still pending.
   if(!nextPlaying)pauseVideo(v);
-  if(!v.readyState||v.seeking||scrubbing.current||document.hidden)return;
-  const target=sync.current.position(current,v,performance.now(),recovering);
-  if(target!==undefined)v.currentTime=target;
-  if(nextPlaying)tryPlayback(v);
+  if(scrubbing.current||document.hidden){
+   setPlaybackRate(v);
+   return;
+  }
+  const canStart=Boolean(v.readyState&&!v.seeking);
+  const {position,rate}=sync.current.adjustment(current,v,performance.now(),recovering);
+  setPlaybackRate(v,rate);
+  if(position!==undefined)v.currentTime=position;
+  if(nextPlaying&&canStart)tryPlayback(v);
  }
  useEffect(()=>{
   if(!id)return;let active=true,timer:ReturnType<typeof setTimeout>;const controller=new AbortController();
@@ -138,7 +148,7 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
     if(initializedReactions.current)next.messages.filter((m:any)=>m.created>next.now-10000).forEach(floatReaction);
     else{next.messages.forEach((m:any)=>seenReactions.current.add(m.id));initializedReactions.current=true;lastRead.current=next.messages.at(-1)?.id??0;}
     setConnected(true);
-   }catch(e:any){if(active){setConnected(false);if(!latest.current)setError(e.message);}}
+   }catch(e:any){if(active){setPlaybackRate(video.current);setConnected(false);if(!latest.current)setError(e.message);}}
    finally{
     polling=false;
     if(active)timer=setTimeout(poll,pollAgain?0:document.hidden?3000:800);
@@ -146,7 +156,7 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
    }
   }
   const refresh=()=>{clearTimeout(timer);void poll();};
-  const visible=()=>{if(!document.hidden){recovering=true;refresh();}};
+  const visible=()=>{if(document.hidden)setPlaybackRate(video.current);else{recovering=true;refresh();}};
   requestRoomUpdate.current=refresh;
   poll();document.addEventListener('visibilitychange',visible);
   return()=>{active=false;requestRoomUpdate.current=()=>{};clearTimeout(timer);controller.abort();document.removeEventListener('visibilitychange',visible);};
@@ -207,6 +217,7 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
  function saveName(value:string){setName(value);localStorage.setItem('nc-name',value);}
  function control(v:HTMLVideoElement,nextPlaying:boolean){
   if(!id)return;
+  setPlaybackRate(v);
   setRoomTransport(nextPlaying);
   controllerId.current||=crypto.randomUUID();
   const payload={playing:nextPlaying,position:v.currentTime,media_key:v.dataset.mediaKey,controller:controllerId.current,seq:++controlSeq.current};
@@ -389,8 +400,8 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
          src={`${base()}offline-media?key=${encodeURIComponent(room.media_key)}`} playsInline preload="auto"
          onPlay={()=>setPlaying(true)} onPause={()=>{setPlaying(false);setWaiting(false);}}
          onEnded={()=>{setPlaying(false);setWaiting(false);}} onPlaying={()=>{setWaiting(false);setBlocked(false);}}
-         onWaiting={()=>{if(roomPlayingRef.current)setWaiting(true);}}
-         onSeeking={()=>setSeeking(true)} onSeeked={()=>{setSeeking(false);synchronize();}}
+         onWaiting={e=>{setPlaybackRate(e.currentTarget);if(roomPlayingRef.current)setWaiting(true);}}
+         onSeeking={e=>{setPlaybackRate(e.currentTarget);setSeeking(true);}} onSeeked={()=>{setSeeking(false);synchronize();}}
          onTimeUpdate={e=>setPosition(e.currentTarget.currentTime)}
          onDurationChange={e=>setDuration(Number.isFinite(e.currentTarget.duration)?e.currentTarget.duration:0)}
          onLoadedMetadata={()=>synchronize()}
@@ -429,7 +440,7 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
          <span>{formatTime(scrub??position)}</span>
          <input type="range" min={0} max={duration||1} step={0.1} disabled={!duration} value={Math.min(scrub??position,duration)}
           aria-label="Posición de reproducción" aria-valuetext={`${formatTime(scrub??position)} de ${formatTime(duration)}`}
-          onPointerDown={()=>{scrubbing.current=true;clearTimeout(uiTimer.current);}}
+          onPointerDown={()=>{scrubbing.current=true;setPlaybackRate(video.current);clearTimeout(uiTimer.current);}}
           onPointerUp={e=>{if(scrubbing.current){scrubbing.current=false;seekFromControl(Number(e.currentTarget.value));setScrub(null);revealTools();}}}
           onPointerCancel={()=>{scrubbing.current=false;setScrub(null);revealTools();}}
           onChange={e=>{const value=Number(e.target.value);if(scrubbing.current)setScrub(value);else seekFromControl(value);}}/>
