@@ -164,6 +164,7 @@
   inset: var(--theater-top,0px) 0 auto;
   width: 100%;
   height: var(--theater-height,100dvh);
+  container: theater / size;
   background: #000;
   --safe-bottom: env(safe-area-inset-bottom,0px);
 }
@@ -229,6 +230,46 @@
   .theater .emoji-panel:has(input:focus) {
     bottom: var(--safe-bottom);
     max-height: calc(100% - var(--safe-bottom) - max(var(--edge),env(safe-area-inset-top)));
+  }
+}
+@media (orientation: landscape) and (min-width: 560px) and (hover: none) and (pointer: coarse) {
+  .theater.chat-open {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(214px, 30%, 270px);
+  }
+  .theater.chat-open .player-column { position: relative; min-height: 0; }
+  .theater.chat-open .playback-bar { padding-right: var(--edge); }
+  .theater.chat-open .social-actions { right: calc(var(--edge) + 44px); }
+  .theater.chat-open .screen:not(:has(.activate)) .transport,
+  .theater.chat-open .timeline { visibility: visible; }
+  .theater.chat-open > .chat {
+    position: relative;
+    inset: auto;
+    width: auto;
+    height: auto;
+    max-height: none;
+    margin: max(4px,env(safe-area-inset-top)) max(4px,env(safe-area-inset-right)) max(4px,var(--safe-bottom)) 0;
+    border-radius: 12px;
+  }
+  .theater.chat-open .chat-heading { min-height: 44px; }
+  .theater.chat-open .chat form { padding: 5px; }
+
+  /* Resize against the visible theater after the keyboard takes screen space. */
+  @container theater (max-height: 185px) {
+    .theater.chat-open > .chat {
+      position: absolute;
+      inset: 0 max(4px,env(safe-area-inset-right)) 0 max(4px,env(safe-area-inset-left));
+      display: grid;
+      grid-template: minmax(0,1fr) auto / minmax(0,1fr) 44px;
+      margin: 0;
+    }
+    .theater.chat-open .chat-heading { display: contents; }
+    .theater.chat-open .chat-heading h2 { display: none; }
+    .theater.chat-open .chat-heading button { grid-area: 2 / 2; align-self: center; }
+    .theater.chat-open .messages { grid-area: 1 / 1 / 2 / -1; padding-block: 0; }
+    .theater.chat-open .chat form { grid-area: 2 / 1; border-top: 0; }
+    .theater.chat-open .playback-controls,
+    .theater.chat-open .social-actions { display: none; }
   }
 }
 @media (hover: hover) and (pointer: fine) {

@@ -182,10 +182,12 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
    element.style.setProperty('--theater-top',`${viewport.offsetTop}px`);
   };
   resize();
+  window.addEventListener('resize',resize);
   viewport?.addEventListener('resize',resize);
   viewport?.addEventListener('scroll',resize);
   return()=>{
    document.body.style.overflow=prior;
+   window.removeEventListener('resize',resize);
    viewport?.removeEventListener('resize',resize);
    viewport?.removeEventListener('scroll',resize);
    element.style.removeProperty('--theater-height');
@@ -462,7 +464,7 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
      }}>{messages.length?messages.map(m=><div className={`message ${m.kind==='reaction'?'emoji-message':''}`} key={m.id}><div><strong>{m.name}</strong><time dateTime={new Date(m.created).toISOString()}>{new Date(m.created).toLocaleTimeString('es-MX',{hour:'2-digit',minute:'2-digit'})}</time></div><p>{m.body}</p></div>):<p className="chat-empty">Aquí aparecerán sus mensajes.</p>}</div>
      <form onSubmit={e=>{e.preventDefault();stickToBottom.current=true;void send();}}>
       <label className="sr" htmlFor="message">Mensaje</label>
-      <input id="message" value={message} maxLength={600} onChange={e=>{pendingDraft.current=e.target.value;setMessage(e.target.value);}} placeholder="Escribe un mensaje" autoComplete="off"/>
+      <input id="message" value={message} maxLength={600} onChange={e=>{pendingDraft.current=e.target.value;setMessage(e.target.value);}} placeholder="Escribe un mensaje" autoComplete="off" enterKeyHint="send"/>
       <button className="send-button" type="submit" disabled={!message.trim()} aria-label="Enviar mensaje"><Send size={17}/></button>
      </form>
     </aside>}
