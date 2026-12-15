@@ -271,6 +271,12 @@
     .theater.chat-open .playback-controls,
     .theater.chat-open .social-actions { display: none; }
   }
+  @container theater (max-height: 100px) {
+    .theater.chat-open > .chat { grid-template-rows: 1fr; align-items: center; }
+    .theater.chat-open .messages { display: none; }
+    .theater.chat-open .chat form,
+    .theater.chat-open .chat-heading button { grid-row: 1; }
+  }
 }
 @media (hover: hover) and (pointer: fine) {
   .player-button:hover { background: #fff2; }
