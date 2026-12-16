@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Nailong Cinema",
-  description: "Una sala privada con película sincronizada y chat.",
+  description: "Una sala privada para ver una película juntos.",
   icons: {
     icon: "/nailong-logo.png",
     shortcut: "/nailong-logo.png",
@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#111215",
+  themeColor: "#1d1814",
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
