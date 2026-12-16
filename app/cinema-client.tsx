@@ -8,10 +8,6 @@ let roomKey='';
 const base=()=>typeof location!=='undefined'&&location.pathname.startsWith('/nailong-cinema/')?'/nailong-cinema/':'/';
 const asset=(name:string)=>`${base()}${name}`;
 const apiOrigin=()=>typeof window!=='undefined'?String((window as any).NAILONG_API||''):'';
-function setPlaybackRate(video:HTMLVideoElement|null,rate=1){
- if(!video||video.playbackRate===rate)return;
- try{video.playbackRate=rate;}catch{/* Keep playback available when the engine rejects this rate. */}
-}
 function formatTime(seconds:number){
  const elapsed=Math.max(0,Math.floor(seconds));
  const fields=[Math.floor(elapsed/60)%60,elapsed%60];
@@ -26,11 +22,12 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
  const [hashProgress,setHashProgress]=useState<number|null>(null),[titleDraft,setTitleDraft]=useState(''),[profileDraft,setProfileDraft]=useState(''),[needsProfile,setNeedsProfile]=useState(false),[preferencesLoaded,setPreferencesLoaded]=useState(false),[controlsVisible,setControlsVisible]=useState(true);
  const renameModal=useRef<HTMLDialogElement>(null),profileModal=useRef<HTMLDialogElement>(null),controlsQueue=useRef<Promise<unknown>>(Promise.resolve()),controlsPending=useRef(0),controllerId=useRef(''),controlSeq=useRef(0),uiTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
  const [id,setId]=useState(''),[invite,setInvite]=useState(''),[name,setName]=useState(''),[data,setData]=useState<any>(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[uploadProgress,setUploadProgress]=useState<number|null>(null),[downloadProgress,setDownloadProgress]=useState<number|null>(null),[connected,setConnected]=useState(false),[blocked,setBlocked]=useState(false),[last,setLast]=useState(''),[saved,setSaved]=useState<SavedFilm>(),[workerReady,setWorkerReady]=useState(false),[theater,setTheater]=useState(false),[theme,setTheme]=useState('cafe'),[playing,setPlaying]=useState(false);
- const [position,setPosition]=useState(0),[duration,setDuration]=useState(0),[muted,setMuted]=useState(false),[scrub,setScrub]=useState<number|null>(null),[waiting,setWaiting]=useState(false);
+ const [position,setPosition]=useState(0),[duration,setDuration]=useState(0),[muted,setMuted]=useState(false),[scrub,setScrub]=useState<number|null>(null);
  const [roomPlaying,setRoomPlaying]=useState(false);
  const [portraitRatio,setPortraitRatio]=useState<number|null>(null);
  const video=useRef<HTMLVideoElement>(null),stage=useRef<HTMLDivElement>(null),settings=useRef<HTMLDialogElement>(null),latest=useRef<any>(null),stopUpload=useRef(false),downloadAbort=useRef<AbortController|null>(null);
- const sample=useRef<PlaybackSample|null>(null),sync=useRef(createPlaybackSync()),playAttempt=useRef<{key:string}|null>(null),roomPlayingRef=useRef(false),requestRoomUpdate=useRef(()=>{}),scrubbing=useRef(false),controlsSettledAt=useRef(0);
+ const sample=useRef<PlaybackSample|null>(null),sync=useRef(createPlaybackSync()),playAttempt=useRef<{key:string}|null>(null),roomPlayingRef=useRef(false),requestRoomUpdate=useRef<(recover?:boolean)=>void>(()=>{}),scrubbing=useRef(false),controlsSettledAt=useRef(0);
+ const stalledAt=useRef<number|null>(null),recoveryLockedUntil=useRef(0);
  const room=data?.room,localReady=!!(saved?.complete&&saved.key===room?.media_key&&(!room?.fingerprint||saved.fingerprint===room.fingerprint)&&workerReady),working=hashProgress!==null||uploadProgress!==null||downloadProgress!==null;
  const [deviceId,setDeviceId]=useState('');
  const savingMedia=downloadProgress!==null?room?.media_key:null;
@@ -66,10 +63,28 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
  }
  function pauseVideo(v:HTMLVideoElement){
   playAttempt.current=null;
-  setPlaybackRate(v);
+  stalledAt.current=null;
   v.pause();
   setBlocked(false);
-  setWaiting(false);
+ }
+ function seekVideo(v:HTMLVideoElement,target:number){
+  stalledAt.current=null;
+  recoveryLockedUntil.current=performance.now()+8000;
+  v.currentTime=target;
+ }
+ function markWaiting(v:HTMLVideoElement){
+  const now=performance.now();
+  if(!v.paused&&!v.seeking&&roomPlayingRef.current&&now>=recoveryLockedUntil.current)stalledAt.current??=now;
+ }
+ function markPlaying(){
+  const started=stalledAt.current;
+  stalledAt.current=null;
+  setBlocked(false);
+  const now=performance.now();
+  if(started!==null&&now-started>=1200&&now>=recoveryLockedUntil.current&&!document.hidden){
+   recoveryLockedUntil.current=now+8000;
+   requestRoomUpdate.current(true);
+  }
  }
  function tryPlayback(v:HTMLVideoElement,fromGesture=false){
   if(!v.paused||v.ended)return;
@@ -95,19 +110,15 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
   setRoomTransport(nextPlaying);
   // Pausing is safe during a seek, buffering or while play() is still pending.
   if(!nextPlaying)pauseVideo(v);
-  if(scrubbing.current||document.hidden){
-   setPlaybackRate(v);
-   return;
-  }
+  if(scrubbing.current||document.hidden)return;
   const canStart=Boolean(v.readyState&&!v.seeking);
-  const {position,rate}=sync.current.adjustment(current,v,performance.now(),recovering);
-  setPlaybackRate(v,rate);
-  if(position!==undefined)v.currentTime=position;
+  const target=sync.current.position(current,v,performance.now(),recovering);
+  if(target!==undefined)seekVideo(v,target);
   if(nextPlaying&&canStart)tryPlayback(v);
  }
  useEffect(()=>{
   if(!id)return;let active=true,timer:ReturnType<typeof setTimeout>;const controller=new AbortController();
-  let polling=false,pollAgain=false,recovering=false;
+  let polling=false,pollAgain=false,recovering=false,hiddenAt=performance.now();
   async function poll(){
    if(!active)return;
    if(polling){pollAgain=true;return;}
@@ -127,15 +138,18 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
      }
     }
     setConnected(true);
-   }catch(e:any){if(active){setPlaybackRate(video.current);setConnected(false);if(!latest.current)setError(e.message);}}
+   }catch(e:any){if(active){setConnected(false);if(!latest.current)setError(e.message);}}
    finally{
     polling=false;
     if(active)timer=setTimeout(poll,pollAgain?0:document.hidden?3000:800);
     pollAgain=false;
    }
   }
-  const refresh=()=>{clearTimeout(timer);void poll();};
-  const visible=()=>{if(document.hidden)setPlaybackRate(video.current);else{recovering=true;refresh();}};
+  const refresh=(recover=false)=>{recovering||=recover;clearTimeout(timer);void poll();};
+  const visible=()=>{
+   if(document.hidden){hiddenAt=performance.now();stalledAt.current=null;}
+   else refresh(performance.now()-hiddenAt>=3000);
+  };
   requestRoomUpdate.current=refresh;
   poll();document.addEventListener('visibilitychange',visible);
   return()=>{active=false;requestRoomUpdate.current=()=>{};clearTimeout(timer);controller.abort();document.removeEventListener('visibilitychange',visible);};
@@ -186,7 +200,6 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
  function saveName(value:string){setName(value);localStorage.setItem('nc-name',value);}
  function control(v:HTMLVideoElement,nextPlaying:boolean){
   if(!id)return;
-  setPlaybackRate(v);
   setRoomTransport(nextPlaying);
   controllerId.current||=crypto.randomUUID();
   const payload={playing:nextPlaying,position:v.currentTime,media_key:v.dataset.mediaKey,controller:controllerId.current,seq:++controlSeq.current};
@@ -204,7 +217,7 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
  function commandPlayback(nextPlaying:boolean){
   const v=video.current;
   if(!v)return;
-  if(nextPlaying&&v.ended)v.currentTime=0;
+  if(nextPlaying&&v.ended)seekVideo(v,0);
   control(v,nextPlaying);
   if(nextPlaying)tryPlayback(v,true);
   else pauseVideo(v);
@@ -214,7 +227,7 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
   const current=sample.current;
   if(!v||!current?.room.playing||current.room.media_key!==v.dataset.mediaKey)return;
   const target=playbackTarget(current,performance.now()-current.receivedAt,v.duration);
-  if(target<v.duration&&Math.abs(target-v.currentTime)>.35)v.currentTime=target;
+  if(target<v.duration&&Math.abs(target-v.currentTime)>.35)seekVideo(v,target);
   tryPlayback(v,true);
  }
  function playFromTap(){
@@ -225,7 +238,7 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
   const v=video.current;
   if(!v||!Number.isFinite(v.duration))return;
   const resume=roomPlayingRef.current;
-  v.currentTime=Math.max(0,Math.min(value,v.duration));
+  seekVideo(v,Math.max(0,Math.min(value,v.duration)));
   setPosition(v.currentTime);
   control(v,resume&&v.currentTime<v.duration);
  }
@@ -281,9 +294,10 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
   return()=>clearTimeout(uiTimer.current);
  },[playing,theater]);
  useEffect(()=>{
-  setPosition(0);setDuration(0);setPlaying(false);setBlocked(false);setWaiting(false);setPortraitRatio(null);setScrub(null);
+  setPosition(0);setDuration(0);setPlaying(false);setBlocked(false);setPortraitRatio(null);setScrub(null);
   setRoomTransport(Boolean(sample.current?.room.media_key===room?.media_key&&sample.current?.room.playing));
-  scrubbing.current=false;playAttempt.current=null;
+  scrubbing.current=false;playAttempt.current=null;stalledAt.current=null;recoveryLockedUntil.current=0;
+  sync.current=createPlaybackSync();
  },[room?.media_key,localReady]);
  function playerKey(event:React.KeyboardEvent){
   if(event.key==='Escape'){
@@ -335,9 +349,9 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
       {localReady ? <>
        <video key={room.media_key} data-media-key={room.media_key} ref={video} muted={muted}
          src={`${base()}offline-media?key=${encodeURIComponent(room.media_key)}`} playsInline preload="auto"
-         onPlay={()=>setPlaying(true)} onPause={()=>{setPlaying(false);setWaiting(false);}}
-         onEnded={()=>{setPlaying(false);setWaiting(false);}} onPlaying={()=>{setWaiting(false);setBlocked(false);}}
-         onWaiting={e=>{setPlaybackRate(e.currentTarget);if(roomPlayingRef.current)setWaiting(true);}}
+         onPlay={()=>setPlaying(true)} onPause={()=>{setPlaying(false);stalledAt.current=null;}}
+         onEnded={()=>{setPlaying(false);stalledAt.current=null;}} onPlaying={markPlaying}
+         onWaiting={e=>markWaiting(e.currentTarget)}
          onSeeked={()=>synchronize()}
          onTimeUpdate={e=>setPosition(e.currentTarget.currentTime)}
          onDurationChange={e=>setDuration(Number.isFinite(e.currentTarget.duration)?e.currentTarget.duration:0)}
@@ -346,7 +360,7 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
           setPortraitRatio(videoWidth>0&&videoHeight>videoWidth?videoWidth/videoHeight:null);
           synchronize();
          }}
-         onError={()=>{setWaiting(false);setError('No se pudo reproducir la copia local. Revisa el formato o vuelve a descargarla.');}}/>
+         onError={()=>{stalledAt.current=null;setError('No se pudo reproducir la copia local. Revisa el formato o vuelve a descargarla.');}}/>
        {theater&&<button type="button" className="screen-tap" tabIndex={-1} aria-label="Mostrar u ocultar controles" onClick={()=>{
         if(playing&&controlsVisible)setControlsVisible(false);
         else revealTools();
@@ -373,7 +387,7 @@ export default function Cinema({deploymentPending=false}: {deploymentPending?:bo
          <span>{formatTime(scrub??position)}</span>
          <input type="range" min={0} max={duration||1} step={0.1} disabled={!duration} value={Math.min(scrub??position,duration)}
           aria-label="Posición de reproducción" aria-valuetext={`${formatTime(scrub??position)} de ${formatTime(duration)}`}
-          onPointerDown={()=>{scrubbing.current=true;setPlaybackRate(video.current);clearTimeout(uiTimer.current);}}
+          onPointerDown={()=>{scrubbing.current=true;clearTimeout(uiTimer.current);}}
           onPointerUp={e=>{if(scrubbing.current){scrubbing.current=false;seekFromControl(Number(e.currentTarget.value));setScrub(null);revealTools();}}}
           onPointerCancel={()=>{scrubbing.current=false;setScrub(null);revealTools();}}
           onChange={e=>{const value=Number(e.target.value);if(scrubbing.current)setScrub(value);else seekFromControl(value);}}/>
